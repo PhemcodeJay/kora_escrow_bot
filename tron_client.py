@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 
 
 # USDT TRC-20 Contract Address
-USDT_CONTRACT_ADDRESS = "0xdAC17F958D2ee523a2206206994597C13D4d1338"
+USDT_CONTRACT_ADDRESS = "TAUcf5194etRMLMumVJboVXky4jf9Kw4sA"
 
 # USDT has 6 decimals
 USDT_DECIMALS = 6
