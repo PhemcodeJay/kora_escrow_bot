@@ -1,202 +1,112 @@
-# TRC-20 USDT Escrow Bot
+# Kora Escrow Telegram Bot (safe coordination release)
 
-A non-custodial Telegram bot for TRC-20 USDT escrow using TronLink + Smart Contract.
+This repaired release provides a Telegram bot for creating, joining, listing, and flagging **off-chain deal records**, backed by PostgreSQL. It is prepared for deployment as a Render Web Service using Telegram webhooks.
 
-## Features
-- TronLink wallet connection via QR code
-- USDT Approve transaction flow
-- Release/Refund via TransferFrom
-- 48-hour timeout refund path
-- /dispute + admin commands
-- SQLite persistence
+> **Blockchain safety switch:** wallet connection, TronLink QR pairing, token approvals, deposits, releases, refunds, contract calls, and transaction signing are deliberately disabled. A deal record is not an escrow contract and does not hold or protect funds. Do not send USDT based on a bot message.
 
-## Installation
+## Implemented Telegram commands
 
-1. Install dependencies: pip install -r requirements.txt
+- `/start` — welcome message; accepts a buyer invitation deep link.
+- `/help` — commands and safety information.
+- `/escrow` — guided creation of a deal record and buyer invitation.
+- `/my_deals` — list the user's latest deal records.
+- `/dispute DEAL_ID reason` — flag a deal for manual review (seller or joined buyer only).
+- `/cancel_deal DEAL_ID` — cancel a deal that has not yet been joined (seller only).
+- `/admin_orders` — list active deal records (configured admin only).
+- `/cancel` — cancel the current guided action.
 
-2. Configure environment: cp .env.example .env
+A buyer must have started the bot and must match the Telegram username entered by the seller to join an invitation. The bot records the seller, buyer, amount, description, and status only.
 
-3. Get test USDT from faucet
+## Project structure
 
-4. Run bot: python bot.py
+```text
+bot.py                 # aiogram webhook application / Render entry point
+db.py                  # async PostgreSQL persistence
+handlers/telegram.py   # Telegram commands and guided deal creation
+handlers/               # legacy wallet/chain modules are disabled
+render.yaml            # Render Blueprint for web service + PostgreSQL
+.env.example            # local environment template
+```
 
-## Usage
+## Local development
 
-### Wallet Connection
-1. /start - TronLink QR code displayed
-2. Scan QR with TronLink extension
-3. Approve connection
-4. Wallet stored in database
+Requires Python 3.11+ and a PostgreSQL database.
 
-### Creating a Deal
-1. /escrow command
-2. Seller username + amount in USDT
-3. Deal created + contract address displayed
+1. Create a Telegram bot with `@BotFather` and copy its token.
+2. Create a PostgreSQL database.
+3. Copy `.env.example` to `.env` and set `BOT_TOKEN`, `DATABASE_URL`, `WEBHOOK_SECRET`, and optionally `ADMIN_TG_ID`.
+4. Install dependencies:
 
-### Depositing USDT
-1. Click Approve USDT
-2. Sign Approve tx in TronLink
-3. Bot checks approval
-4. USDT held in escrow
+   ```bash
+   python -m venv .venv
+   # Windows: .venv\Scripts\activate
+   # macOS/Linux: source .venv/bin/activate
+   pip install -r requirements.txt
+   ```
 
-### Release USDT
-1. After receiving goods
-2. Release USDT tx in TronLink
-3. USDT transferred to seller
+5. For local webhook development, expose the local port through a trusted HTTPS tunnel and set `WEBHOOK_URL` to its HTTPS base URL. Then run:
 
-### Refund (48h timeout)
-1. After 48h without delivery
-2. Request Refund tx in TronLink
-3. USDT refunded to buyer
+   ```bash
+   python bot.py
+   ```
 
-### Admin Commands
-/admin_orders - list active deals
+The bot requires a webhook URL; it does not use polling in this deployment configuration. For the safety regression tests, also install `requirements-dev.txt` and run `pytest`.
 
-## Configuration
-.env with BOT_TOKEN, TRONGRID_API_KEY, USDT contract, Admin ID
+## Render deployment
 
-## Testing
-End-to-end test with two accounts
+### Option A: Blueprint
 
-## Safety
-- Never stores private keys
-- All tx signed via TronLink
-- 48h timeout
-- Network mismatch handling
+1. Push this repository to GitHub (without `.env`, `.git`, or credentials).
+2. In Render, choose **New → Blueprint** and select the repository.
+3. Review `render.yaml`. It provisions a web service and a PostgreSQL database. Render may prompt for `BOT_TOKEN` and `ADMIN_TG_ID`.
+4. Set `BOT_TOKEN` to the current BotFather token. Set `ADMIN_TG_ID` to your numeric Telegram ID.
+5. Deploy and inspect the service logs.
 
-## Dependencies
-- aiogram 3.x
-- tronpy
-- tronweb
-- python-dotenv
+### Option B: Manual setup
 
-## TronLink QR Code
-Bot generates QR code for wallet connection
+Create a Render **Web Service** with:
 
-## USDT Details
-- Contract: 0xdAC17F958D2ee523a2206206994597C13D4d1338
-- Decimals: 6
-- Networks: Shasta testnet, Mainnet
+- Runtime: Python 3
+- Build command: `pip install -r requirements.txt`
+- Start command: `python bot.py`
+- Health check path: `/health`
 
-## Dispute & Timeout
-- 48h timeout after funding
-- Buyer can trigger refund
-- Admin can view stuck deals
+Create a Render PostgreSQL database and set the web service's `DATABASE_URL` to its **Internal Database URL**. Also set:
 
-## Network
-- shasta (testnet) default
-- mainnet with explicit flag
+- `BOT_TOKEN` — Telegram bot token (secret)
+- `WEBHOOK_SECRET` — manually enter a random 32+ character value containing only letters, digits, `_` or `-` (Telegram requires this character set)
+- `ADMIN_TG_ID` — numeric Telegram user ID (optional but required for `/admin_orders`)
+- `WEBHOOK_PATH` — `/telegram/webhook` (optional)
+- `BLOCKCHAIN_ENABLED` — `false`
 
-## Safety Warning - CRITICAL READ BEFORE USE
+Render supplies `RENDER_EXTERNAL_URL` and `PORT` to the web service. Do not manually set `RENDER_EXTERNAL_URL` unless you have a specific reason.
 
-⚠️ **NON-CUSTODIAL MODE (DEFAULT)**:
-- The bot **never** holds your private keys or USDT funds
-- All transactions are signed by your TronLink wallet
-- The bot only builds and broadcasts transactions
-- **Your funds are always in your control**
+## Verify deployment
 
-⚠️ **CUSTODIAL MODE (opt-in only, behind CUSTODIAL_MODE=true env flag)**:
-- **HIGH RISK**: When CUSTODIAL_MODE=true, the bot holds your TRON private key
-- The bot can sign and send transfers on your behalf
-- **If the bot server is compromised, your funds can be stolen**
-- **Only enable CUSTODIAL_MODE if you trust the bot operator completely**
-- **Never enable CUSTODIAL_MODE on production without thorough security audit**
-- **Always keep your own backup of the private key**
+1. Open `https://YOUR-SERVICE.onrender.com/health`; expect JSON with `status: ok` and `blockchain_enabled: false`.
+2. Open the bot in Telegram and send `/start`.
+3. Send `/escrow` and follow the prompts.
+4. Open the invitation link using the Telegram account whose username was specified as the buyer.
+5. Use `/my_deals` on both accounts.
+6. Test `/dispute DEAL_ID reason` and `/admin_orders`.
 
-⚠️ **Network Mismatch Warning**:
-- Default network is `shasta` (testnet)
-- Setting `NETWORK=mainnet` without proper configuration can result in fund loss
-- **Always verify the network matches your wallet and USDT holdings**
-- Testnet USDT has no value; mainnet USDT has real value
+The bot registers its command menu with Telegram at startup.
 
-⚠️ **USDT Decimal Precision**:
-- USDT TRC-20 has 6 decimal places
-- Always convert amounts as: `amount_usdt * 1_000_000` for raw transactions
-- Sending wrong decimal amounts will result in loss of funds
+## Database
 
-⚠️ **Rate Limiting**:
-- TronGrid API has rate limits
-- The bot implements backoff retries
-- **Do not make excessive API calls** in short periods
-- Monitor the bot logs for rate limit warnings
+PostgreSQL schema is created automatically at startup. The database stores Telegram IDs, usernames, deal amounts, descriptions, statuses, dispute reasons, and timestamps. It does not store wallet private keys or seed phrases.
 
-## Production Deployment Checklist
+## Blockchain roadmap — not implemented
 
-Before deploying to production:
+The repository's previous TRON and TON code contained incomplete or inconsistent transaction logic, including code paths that accepted private keys. Those transaction paths have been replaced with fail-closed stubs. The Solidity file is retained as an unverified draft and is **not deployable**.
 
-- [ ] **Set CUSTODIAL_MODE=false** (default, recommended)
-- [ ] **Configure TRONGRID_API_KEY** with sufficient rate limits
-- [ ] **Set ADMIN_TG_ID** to your Telegram user ID
-- [ ] **Test on shasta testnet** before mainnet
-- [ ] **Fund test wallets** with testnet USDT from faucet
-- [ ] **Test the full flow**: create deal → approve → deposit → release/refund
-- [ ] **Test dispute flow** with 48-hour timeout
-- [ ] **Verify database persistence** works correctly
-- [ ] **Test network switch** from shasta to mainnet carefully
-- [ ] **Backup your bot.db SQLite file**
-- [ ] **Set up monitoring** for bot errors and rate limits
+Before any testnet integration, a separate implementation and review must establish: the exact TRON testnet, verified TRC-20 token contract, audited escrow contract, wallet-connect authentication, transaction construction/signing in the user's wallet, on-chain event verification, replay protection, dispute/refund rules, and independent contract testing. Do not turn on mainnet or custodial signing.
 
-## Getting Testnet USDT
+## Security
 
-### Shasta Testnet Faucet:
-1. Go to: https://faucet.tronscan.org/
-2. Enter your Shasta testnet Tron address
-3. Click "Request USDT"
-4. You'll receive testnet USDT for testing
-
-### Mainnet USDT:
-- Purchase from centralized exchanges (Binance, OKX, etc.)
-- Or receive from another user
-- **Never use testnet faucet USDT on mainnet**
-
-## Verifying Deposits on TronExplorer
-
-1. Find the escrow contract address from the deal
-2. Visit: https://shasta.tronscan.org/#/address/<contract_address>
-3. Go to "Transactions" tab
-4. Look for USDT TRC-20 transfer transactions
-5. Verify the deposit event was emitted
-6. Check the contract state using the get-methods
-
-## End-to-End Test Workflow
-
-### Test with Two Wallets
-
-1. **Setup**:
-   - Create two Telegram accounts (or use @userinfobot)
-   - Connect both wallets via /start
-   - Fund both wallets with testnet USDT
-
-2. **Create Deal**:
-   - User A (seller) runs /escrow
-   - Seller: @user_b
-   - Amount: 10 USDT
-   - Description: "Test USDT escrow"
-
-3. **Approve USDT**:
-   - User B (buyer) clicks "Approve USDT"
-   - Signs Approve transaction in TronLink
-   - Bot checks approval status → FUNDED
-
-4. **Release USDT**:
-   - User B clicks "Release USDT"
-   - Signs Release transaction in TronLink
-   - USDT transferred to seller
-   - State becomes RELEASED
-
-5. **Test Refund**:
-   - Create a new deal
-   - Wait 48+ hours (or simulate by modifying funding time)
-   - User B clicks "Request Refund"
-   - Signs Refund transaction in TronLink
-   - USDT refunded to buyer
-   - State becomes REFUNDED
-
-## Additional Resources
-
-- **TronGrid Documentation**: https://developers.tron.org/docs
-- **TronLink Wallet**: https://tronlink.wallet/
-- **TronScan Explorer**: https://shasta.tronscan.org/
-- **TronPy Docs**: https://python.tao.dev/tronpy/
-- **Solidity Documentation**: https://docs.soliditylang.org/
-"]
+- Never commit `.env`, bot tokens, API keys, private keys, seed phrases, or database credentials.
+- If a token or key was ever committed, revoke/rotate it. Removing it from the latest commit does not remove it from Git history.
+- Use Render secret environment variables.
+- Restrict `/admin_orders` with `ADMIN_TG_ID`.
+- Back up PostgreSQL and restrict database access.
+- This software is not a completed escrow or financial service.

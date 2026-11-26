@@ -1,44 +1,119 @@
-"""TRC-20 USDT Escrow Telegram Bot - Webhook Deployment"""
+"""Kora Escrow Telegram bot — Render webhook entry point.
 
-import asyncio
+This release provides Telegram deal coordination backed by PostgreSQL.
+All blockchain and wallet operations are deliberately disabled.
+"""
+from __future__ import annotations
+
 import logging
 import os
-from typing import Dict, Optional
+import re
+from contextlib import suppress
 
-from aiogram import Bot, Dispatcher, types, html
-from aiogram.enums import ParseMode
-from aiogram.fsm.context import FSMContext
-from aiogram.fsm.state import State, StatesGroup
-from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.client.default import DefaultBotProperties
-
-import os as os_env
-from dotenv import load_dotenv
-from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 from aiohttp import web
+from aiogram import Bot, Dispatcher
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from aiogram.types import BotCommand
+from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
+from dotenv import load_dotenv
 
-# Load environment variables from .env file
+from db import Database
+from handlers.telegram import router
+
 load_dotenv()
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO"),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger("kora")
 
-BOT_TOKEN = os_env.getenv("BOT_TOKEN")
-WEBHOOK_PATH = "/webhook"
-WEBHOOK_URL = f"{os_env.getenv("RENDER_EXTERNAL_URL")}{WEBHOOK_PATH}"
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = "postgresql://" + DATABASE_URL[len("postgres://"): ]
+WEBHOOK_PATH = os.getenv("WEBHOOK_PATH", "/telegram/webhook").strip()
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
+WEBHOOK_URL = (os.getenv("WEBHOOK_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").rstrip("/")
 
 if not BOT_TOKEN:
-    raise ValueError("BOT_TOKEN environment variable not set!")
+    raise RuntimeError("BOT_TOKEN is required")
+if not DATABASE_URL:
+    raise RuntimeError("DATABASE_URL is required (configure Render PostgreSQL)")
+if not WEBHOOK_URL:
+    raise RuntimeError("RENDER_EXTERNAL_URL or WEBHOOK_URL is required for webhook deployment")
+if not WEBHOOK_PATH.startswith("/"):
+    raise RuntimeError("WEBHOOK_PATH must begin with '/'")
+if not WEBHOOK_SECRET or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", WEBHOOK_SECRET):
+    raise RuntimeError("WEBHOOK_SECRET is required and must contain only A-Z, a-z, 0-9, _ or -")
 
-bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+bot = Bot(
+    token=BOT_TOKEN,
+    default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+)
 dp = Dispatcher()
+dp.include_router(router)
+database: Database | None = None
 
-async def on_startup(bot: Bot):
-    await bot.set_webhook(WEBHOOK_URL, drop_pending_updates=True)
 
-def main():
+async def on_startup(bot: Bot) -> None:
+    global database
+    database = await Database.connect(DATABASE_URL)
+    dp["db"] = database
+    await bot.set_my_commands([
+        BotCommand(command="start", description="Start Kora Escrow"),
+        BotCommand(command="help", description="Show help and safety information"),
+        BotCommand(command="wallet", description="Wallet integration is disabled"),
+        BotCommand(command="escrow", description="Create a deal invitation"),
+        BotCommand(command="my_deals", description="View your deal records"),
+        BotCommand(command="dispute", description="Flag a deal for review"),
+        BotCommand(command="cancel_deal", description="Cancel an unjoined deal"),
+        BotCommand(command="admin_orders", description="Admin: view active deals"),
+        BotCommand(command="cancel", description="Cancel the current action"),
+    ])
+    await bot.set_webhook(
+        url=f"{WEBHOOK_URL}{WEBHOOK_PATH}",
+        secret_token=WEBHOOK_SECRET,
+        drop_pending_updates=False,
+        allowed_updates=dp.resolve_used_update_types(),
+    )
+    logger.info("Kora bot started; webhook configured at %s%s", WEBHOOK_URL, WEBHOOK_PATH)
+
+
+async def on_shutdown(bot: Bot) -> None:
+    global database
+    with suppress(Exception):
+        await bot.delete_webhook(drop_pending_updates=False)
+    if database is not None:
+        await database.close()
+        database = None
+    await bot.session.close()
+    logger.info("Kora bot stopped")
+
+
+async def health(_request: web.Request) -> web.Response:
+    return web.json_response({
+        "status": "ok",
+        "service": "kora-escrow-bot",
+        "blockchain_enabled": False,
+    })
+
+
+def create_app() -> web.Application:
     app = web.Application()
-    webhook_requests_handler = SimpleRequestHandler(dispatcher=dp, bot=bot)
-    webhook_requests_handler.register(app, path=WEBHOOK_PATH)
+    app.router.add_get("/", health)
+    app.router.add_get("/health", health)
+    webhook_handler = SimpleRequestHandler(
+        dispatcher=dp,
+        bot=bot,
+        secret_token=WEBHOOK_SECRET,
+    )
+    webhook_handler.register(app, path=WEBHOOK_PATH)
+    dp.startup.register(on_startup)
+    dp.shutdown.register(on_shutdown)
     setup_application(app, dp, bot=bot)
-    web.run_app(app, host="127.0.0.1", port=5000)
+    return app
+
 
 if __name__ == "__main__":
-    main()
+    web.run_app(create_app(), host="0.0.0.0", port=int(os.getenv("PORT", "10000")))

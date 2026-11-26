@@ -1,1 +1,1 @@
-"""Handler modules for the TON escrow bot."""
+"""Telegram command handlers for Kora Escrow."""

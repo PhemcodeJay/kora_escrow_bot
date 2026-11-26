@@ -1,3 +1,9 @@
+// -----------------------------------------------------------------------------
+// NOT DEPLOYABLE — UNVERIFIED LEGACY DRAFT
+// This source is syntactically incomplete and has not been audited.
+// Blockchain operations are disabled in the current Kora Telegram bot.
+// Do not compile, deploy, fund, or use this contract for real assets.
+// -----------------------------------------------------------------------------
 // SPDX-License-Identifier: MIT
 // TRC-20 USDT Escrow Contract for Tron Blockchain
 

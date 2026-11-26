@@ -1,5 +1,4 @@
-aiogram==3.34.0
-python-dotenv==1.2.2
-tronpy==0.8.0
-tronweb==4.6.0
-qrcode==7.4.2
+aiogram>=3.7,<4
+aiohttp>=3.11,<4
+asyncpg>=0.30,<1
+python-dotenv>=1.0,<2
