@@ -1,0 +1,5 @@
+aiogram==3.34.0
+python-dotenv==1.2.2
+tronpy==0.8.0
+tronweb==4.6.0
+qrcode==7.4.2
