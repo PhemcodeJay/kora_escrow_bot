@@ -1,8 +1,10 @@
 """Kora Escrow Telegram bot — Render webhook entry point.
 
-This release provides Telegram deal coordination backed by PostgreSQL.
-All blockchain and wallet operations are deliberately disabled.
+Provides Telegram deal coordination backed by PostgreSQL with
+TRC-20 USDT blockchain operations on mainnet.
+All transactions are signed by user wallets (non-custodial).
 """
+
 from __future__ import annotations
 
 import logging
@@ -14,14 +16,14 @@ from aiohttp import web
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.types import BotCommand
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 from dotenv import load_dotenv
 
 from db import Database
-from handlers.telegram import router
+from handlers import router
 
 load_dotenv()
+
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO"),
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -31,7 +33,7 @@ logger = logging.getLogger("kora")
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 if DATABASE_URL.startswith("postgres://"):
-    DATABASE_URL = "postgresql://" + DATABASE_URL[len("postgres://"): ]
+    DATABASE_URL = "postgresql://" + DATABASE_URL[len("postgres://"):]
 WEBHOOK_PATH = os.getenv("WEBHOOK_PATH", "/telegram/webhook").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 WEBHOOK_URL = (os.getenv("WEBHOOK_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").rstrip("/")
@@ -63,7 +65,7 @@ async def on_startup(bot: Bot) -> None:
     await bot.set_my_commands([
         BotCommand(command="start", description="Start Kora Escrow"),
         BotCommand(command="help", description="Show help and safety information"),
-        BotCommand(command="wallet", description="Wallet integration is disabled"),
+        BotCommand(command="wallet", description="Connect TronLink wallet"),
         BotCommand(command="escrow", description="Create a deal invitation"),
         BotCommand(command="my_deals", description="View your deal records"),
         BotCommand(command="dispute", description="Flag a deal for review"),
@@ -95,7 +97,7 @@ async def health(_request: web.Request) -> web.Response:
     return web.json_response({
         "status": "ok",
         "service": "kora-escrow-bot",
-        "blockchain_enabled": False,
+        "blockchain_enabled": True,
     })
 
 
