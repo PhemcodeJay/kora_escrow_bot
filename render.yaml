@@ -22,10 +22,9 @@ services:
       - key: WEBHOOK_PATH
         value: /telegram/webhook
       - key: BLOCKCHAIN_ENABLED
-        value: "false"
+        value: "true"
       - key: LOG_LEVEL
         value: INFO
-
 databases:
   - name: kora-escrow-db
     plan: 0.1c-256mb

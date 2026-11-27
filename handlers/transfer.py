@@ -1,6 +1,7 @@
 """USDT TRC-20 Transfer handler for Kora Escrow bot.
 
-Enables USDT transfer, release, and refund transactions. All signed by user wallet.
+Enables USDT transfer, release, and refund transactions. All signed by user wallet via TronLink QR code.
+The bot builds unsigned transaction payloads; the user's TronLink extension signs them.
 """
 
 from __future__ import annotations
@@ -51,40 +52,82 @@ def check_allowance(owner, spender, api_key, network=NETWORK_MAINNET):
         return None
 
 
-def transfer_tx(pk, from_addr, to_addr, amount, api_key, network=NETWORK_MAINNET, fee=DEFAULT_FEE_LIMIT):
+def transfer_tx(from_addr, to_addr, amount, api_key, network=NETWORK_MAINNET, fee=DEFAULT_FEE_LIMIT):
+    """Build UNSIGNED USDT transfer payload for TronLink to sign.
+    The bot NEVER sees or stores private keys.
+    """
     try:
         c = _get_tron(network)
         con = c.contract(USDT_CONTRACT_ADDRESS)
         raw_amount = int(amount * 10**6)
         txn = con.transfer(to_addr, raw_amount)
-        signed = txn.sign(pk)
-        return {"raw_hex": signed.raw_hex(), "chain_id": network}
+        # Return unsigned payload - user's TronLink signs it
+        return {
+            "from": from_addr,
+            "to": to_addr,
+            "fee_limit": fee,
+            "energy_fee_limit": fee,
+            "net_fee": 0,
+            "call_data": txn.data(),
+            "visible": False,
+            "raw_hex": txn._to_dict(),
+            "amount": str(amount),
+            "api_key": api_key,
+            "network": network,
+            "instructions": "Sign this transaction in your TronLink extension",
+        }
     except Exception as e:
         print(f"Error: {e}")
         return None
 
 
-def release_tx(pk, from_addr, to_addr, amount, api_key, network=NETWORK_MAINNET, fee=DEFAULT_FEE_LIMIT):
+def release_tx(from_addr, to_addr, amount, api_key, network=NETWORK_MAINNET, fee=DEFAULT_FEE_LIMIT):
+    """Build UNSIGNED USDT release payload for TronLink to sign."""
     try:
         c = _get_tron(network)
         con = c.contract(USDT_CONTRACT_ADDRESS)
         raw_amount = int(amount * 10**6)
         txn = con.release(to_addr, raw_amount)
-        signed = txn.sign(pk)
-        return {"raw_hex": signed.raw_hex(), "chain_id": network}
+        return {
+            "from": from_addr,
+            "to": to_addr,
+            "fee_limit": fee,
+            "energy_fee_limit": fee,
+            "net_fee": 0,
+            "call_data": txn.data(),
+            "visible": False,
+            "raw_hex": txn._to_dict(),
+            "amount": str(amount),
+            "api_key": api_key,
+            "network": network,
+            "instructions": "Sign this transaction in your TronLink extension",
+        }
     except Exception as e:
         print(f"Error: {e}")
         return None
 
 
-def refund_tx(pk, from_addr, to_addr, amount, api_key, network=NETWORK_MAINNET, fee=DEFAULT_FEE_LIMIT):
+def refund_tx(from_addr, to_addr, amount, api_key, network=NETWORK_MAINNET, fee=DEFAULT_FEE_LIMIT):
+    """Build UNSIGNED USDT refund payload for TronLink to sign."""
     try:
         c = _get_tron(network)
         con = c.contract(USDT_CONTRACT_ADDRESS)
         raw_amount = int(amount * 10**6)
         txn = con.refund(to_addr, raw_amount)
-        signed = txn.sign(pk)
-        return {"raw_hex": signed.raw_hex(), "chain_id": network}
+        return {
+            "from": from_addr,
+            "to": to_addr,
+            "fee_limit": fee,
+            "energy_fee_limit": fee,
+            "net_fee": 0,
+            "call_data": txn.data(),
+            "visible": False,
+            "raw_hex": txn._to_dict(),
+            "amount": str(amount),
+            "api_key": api_key,
+            "network": network,
+            "instructions": "Sign this transaction in your TronLink extension",
+        }
     except Exception as e:
         print(f"Error: {e}")
         return None

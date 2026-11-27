@@ -16,6 +16,8 @@ from aiohttp import web
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.filters import Command
+from aiogram.types import BotCommand
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 from dotenv import load_dotenv
 
@@ -62,17 +64,19 @@ async def on_startup(bot: Bot) -> None:
     global database
     database = await Database.connect(DATABASE_URL)
     dp["db"] = database
-    await bot.set_my_commands([
-        BotCommand(command="start", description="Start Kora Escrow"),
-        BotCommand(command="help", description="Show help and safety information"),
-        BotCommand(command="wallet", description="Connect TronLink wallet"),
-        BotCommand(command="escrow", description="Create a deal invitation"),
-        BotCommand(command="my_deals", description="View your deal records"),
-        BotCommand(command="dispute", description="Flag a deal for review"),
-        BotCommand(command="cancel_deal", description="Cancel an unjoined deal"),
-        BotCommand(command="admin_orders", description="Admin: view active deals"),
-        BotCommand(command="cancel", description="Cancel the current action"),
-    ])
+    await bot.set_my_commands(
+        [
+            BotCommand(command="start", description="Start Kora Escrow"),
+            BotCommand(command="help", description="Show help and safety information"),
+            BotCommand(command="wallet", description="Connect TronLink wallet"),
+            BotCommand(command="escrow", description="Create a deal invitation"),
+            BotCommand(command="my_deals", description="View your deal records"),
+            BotCommand(command="dispute", description="Flag a deal for review"),
+            BotCommand(command="admin_orders", description="Admin: view active deals"),
+            BotCommand(command="cancel_deal", description="Cancel an unjoined deal"),
+            BotCommand(command="cancel", description="Cancel the current action"),
+        ]
+    )
     await bot.set_webhook(
         url=f"{WEBHOOK_URL}{WEBHOOK_PATH}",
         secret_token=WEBHOOK_SECRET,
@@ -94,10 +98,12 @@ async def on_shutdown(bot: Bot) -> None:
 
 
 async def health(_request: web.Request) -> web.Response:
+    db_status = "connected" if database is not None else "disconnected"
     return web.json_response({
         "status": "ok",
         "service": "kora-escrow-bot",
         "blockchain_enabled": True,
+        "database_status": db_status,
     })
 
 
