@@ -1,45 +1,81 @@
+"""Tron client for TRC-20 USDT escrow bot.
+
+Handles TronGrid RPC interactions, USDT contract calls,
+and transaction building for TRC-20 token transfers.
+
+All transaction payloads are unsigned - the user's TronLink
+extension signs them. The bot never handles private keys.
+"""
+
 BLOCKCHAIN_ENABLED = True
 USDT_CONTRACT_ADDRESS = "0xdAC17F958D2ee523a2206206994597C13D4d1338"
 USDT_DECIMALS = 6
 DEFAULT_FEE_LIMIT = 10_000_000
 
 class TronClient:
-    def __init__(self, api_key, network="mainnet"):
+    """Tron blockchain client for USDT TRC-20 escrow operations.
+
+    Supports mainnet, Nile testnet, and Shasta testnet.
+    All USDT transactions use the standard USDT TRC-20 contract address.
+    All transaction payloads are unsigned - user's TronLink extension signs them.
+    """
+
+    def __init__(self, api_key: str, network: str = "mainnet"):
+        """Initialize Tron client.
+
+        Args:
+            api_key: TronGrid API key
+            network: Network name - "mainnet", "nile", or "shasta"
+        """
+        import json
+        from urllib import parse
+        from urllib.request import Request, urlopen
+
+        class TronGridHTTP:
+            """Small standard-library HTTP client for TronGrid endpoints."""
+
+            def __init__(self, base_url: str, api_key: str):
+                self.base_url = base_url.rstrip("/")
+                self.api_key = api_key
+
+            def post(self, path: str, payload: dict | None = None):
+                body = json.dumps(payload or {}).encode("utf-8")
+                request = Request(
+                    f"{self.base_url}/{path.lstrip('/')}",
+                    data=body,
+                    headers={
+                        "Content-Type": "application/json",
+                        "TRON-PRO-API-KEY": self.api_key,
+                    },
+                    method="POST",
+                )
+                with urlopen(request) as response:
+                    return json.loads(response.read().decode("utf-8"))
+
+            def get(self, path: str, params: dict | None = None):
+                url = f"{self.base_url}/{path.lstrip('/')}"
+                if params:
+                    url = f"{url}?{parse.urlencode(params)}"
+                request = Request(
+                    url,
+                    headers={"TRON-PRO-API-KEY": self.api_key},
+                    method="GET",
+                )
+                with urlopen(request) as response:
+                    return json.loads(response.read().decode("utf-8"))
+
+        if network == "mainnet":
+            self.rpc = TronGridHTTP("https://api.trongrid.io", api_key)
+            self.chain_id = "mainnet"
+        elif network == "nile":
+            self.rpc = TronGridHTTP("https://nile.trongrid.io", api_key)
+            self.chain_id = "nile"
+        elif network == "shasta":
+            self.rpc = TronGridHTTP("https://api.shasta.trongrid.io", api_key)
+            self.chain_id = "shasta"
+        else:
+            raise ValueError(f"Unknown network: {network}")
+
         self.network = network
         self.usdt_address = USDT_CONTRACT_ADDRESS
         self.usdt_decimals = USDT_DECIMALS
-        self.rpc = None  # Initialize later
-
-    def get_usdt_balance(self, address):
-        try:
-            import tonic
-            contract = self.rpc.contract(self.usdt_address)
-            balance = contract.balanceOf(address)
-            return round(balance / (10 ** self.usdt_decimals), 6)
-        except Exception as e:
-            print(f"Error: {e}")
-            return None
-
-    def build_transfer_tx(self, from_private_key, to_address, amount_usdt, fee_limit=DEFAULT_FEE_LIMIT):
-        try:
-            from tonic import PrivateKey
-            amount_raw = int(amount_usdt * (10 ** self.usdt_decimals))
-            contract = self.rpc.contract(self.usdt_address)
-            txn = contract.transfer(to_address, amount_raw)
-            signed = txn.sign(PrivateKey(from_private_key))
-            return {"raw_hex": signed.raw_hex(), "chain_id": self.network}
-        except Exception as e:
-            print(f"Transfer error: {e}")
-            return None
-
-    def build_approve_tx(self, from_private_key, spender, amount_usdt, fee_limit=DEFAULT_FEE_LIMIT):
-        try:
-            from tonic import PrivateKey
-            amount_raw = int(amount_usdt * (10 ** self.usdt_decimals))
-            contract = self.rpc.contract(self.usdt_address)
-            txn = contract.approve(spender, amount_raw)
-            signed = txn.sign(PrivateKey(from_private_key))
-            return {"raw_hex": signed.raw_hex(), "chain_id": self.network}
-        except Exception as e:
-            print(f"Approve error: {e}")
-            return None
