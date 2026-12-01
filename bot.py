@@ -40,8 +40,8 @@ if DATABASE_URL.startswith("postgres://"):
 WEBHOOK_PATH = os.getenv("WEBHOOK_PATH", "/telegram/webhook").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 WEBHOOK_URL = (os.getenv("WEBHOOK_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").rstrip("/")
-BLOCKCHAIN_ENABLED = os.getenv("BLOCKCHAIN_ENABLED", "false").strip().lower() in ("true", "1", "yes")
-BLOCKCHAIN_MODE = os.getenv("BLOCKCHAIN_MODE", "disabled").strip()
+BLOCKCHAIN_ENABLED = os.getenv("BLOCKCHAIN_ENABLED", "true").strip().lower() in ("true", "1", "yes")
+BLOCKCHAIN_MODE = os.getenv("BLOCKCHAIN_MODE", "enabled").strip()
 APP_ENV = os.getenv("APP_ENV", "development").strip()
 
 if not BOT_TOKEN:
