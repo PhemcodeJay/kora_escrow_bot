@@ -9,7 +9,8 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Dict, Any, Optional
 
-from tonic import HTTP
+from tronpy import Tron
+from tronpy.providers import HTTPProvider
 
 USDT_CONTRACT_ADDRESS = "0xdAC17F958D2ee523a2206206994597C13D4d1338"
 NETWORK_MAINNET = "mainnet"
@@ -23,13 +24,8 @@ class BlockchainDisabledError(RuntimeError):
 
 
 def _get_tron(network):
-    if NETWORK_MAINNET == network:
-        return HTTP("https://api.trongrid.io")
-    elif NETWORK_NILE == network:
-        return HTTP("https://nile.trongrid.io")
-    elif NETWORK_SHASTA == network:
-        return HTTP("https://api.shasta.trongrid.io")
-    raise ValueError("Unknown network")
+    provider = HTTPProvider(network)
+    return Tron(provider)
 
 
 def check_balance(address, api_key, network=NETWORK_MAINNET):
