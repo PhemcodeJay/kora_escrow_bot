@@ -12,7 +12,7 @@ from typing import Dict, Any, Optional
 from tronpy import Tron
 from tronpy.providers import HTTPProvider
 
-USDT_CONTRACT_ADDRESS = "0xdAC17F958D2ee523a2206206994597C13D4d1338"
+USDT_CONTRACT_ADDRESS = "TJVXZNNCYL2XQRbffhttr68F47kwvcwBua"
 NETWORK_MAINNET = "mainnet"
 NETWORK_NILE = "nile"
 NETWORK_SHASTA = "shasta"
