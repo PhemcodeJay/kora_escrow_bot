@@ -108,7 +108,36 @@ async def help_handler(message: Message):
     await message.answer(
         "Use /escrow to create a deal invitation, /my_deals to see your deals, "
         "and /dispute ID reason to flag a deal for manual review.\n\n"
+        "Available commands: /status, /support\n"
         "Blockchain transactions are disabled in this build. Do not send funds to an address supplied by this bot."
+    )
+
+
+@router.message(Command("status"))
+async def status_handler(message: Message, db: Database):
+    user = message.from_user
+    if not user:
+        return
+    await db.upsert_user(user.id, user.username, user.first_name)
+    deals = await db.list_user_deals(user.id)
+    if not deals:
+        await message.answer("You don't have any deals yet. Use /escrow to create one.")
+        return
+    lines = ["<b>Your deal status</b>"]
+    for deal in deals:
+        lines.append(
+            f"\n<b>#{deal['id']}</b> — {deal['status']} — {_amount_text(Decimal(deal['amount_usdt']))} USDT"
+            f"\nBuyer: @{escape(deal['buyer_username'])}"
+            f"\nDescription: {escape(deal['description'][:100])}"
+        )
+    await message.answer("\n".join(lines))
+
+
+@router.message(Command("support"))
+async def support_handler(message: Message):
+    await message.answer(
+        "For support, please contact the bot administrator or visit the project repository.\n\n"
+        "If you believe there's an issue with a deal, use /admin_orders to report it to an administrator."
     )
 
 

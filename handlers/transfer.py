@@ -9,6 +9,8 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Dict, Any, Optional
 
+from tonic import HTTP
+
 USDT_CONTRACT_ADDRESS = "0xdAC17F958D2ee523a2206206994597C13D4d1338"
 NETWORK_MAINNET = "mainnet"
 NETWORK_NILE = "nile"

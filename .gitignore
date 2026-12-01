@@ -1,6 +1,6 @@
 .env
-.env.*
-!.env.example
+*.env
+!.envexample
 *.db
 *.sqlite
 *.sqlite3
@@ -10,3 +10,4 @@ __pycache__/
 venv/
 .pytest_cache/
 .coverage
+render.yaml

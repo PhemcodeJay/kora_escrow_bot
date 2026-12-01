@@ -23,6 +23,7 @@ from dotenv import load_dotenv
 
 from db import Database
 from handlers import router
+from handlers.transfer import transfer_tx, release_tx, refund_tx, BlockchainDisabledError
 
 load_dotenv()
 
@@ -39,6 +40,9 @@ if DATABASE_URL.startswith("postgres://"):
 WEBHOOK_PATH = os.getenv("WEBHOOK_PATH", "/telegram/webhook").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 WEBHOOK_URL = (os.getenv("WEBHOOK_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").rstrip("/")
+BLOCKCHAIN_ENABLED = os.getenv("BLOCKCHAIN_ENABLED", "false").strip().lower() in ("true", "1", "yes")
+BLOCKCHAIN_MODE = os.getenv("BLOCKCHAIN_MODE", "disabled").strip()
+APP_ENV = os.getenv("APP_ENV", "development").strip()
 
 if not BOT_TOKEN:
     raise RuntimeError("BOT_TOKEN is required")
@@ -50,6 +54,10 @@ if not WEBHOOK_PATH.startswith("/"):
     raise RuntimeError("WEBHOOK_PATH must begin with '/'")
 if not WEBHOOK_SECRET or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", WEBHOOK_SECRET):
     raise RuntimeError("WEBHOOK_SECRET is required and must contain only A-Z, a-z, 0-9, _ or -")
+if BLOCKCHAIN_ENABLED and BLOCKCHAIN_MODE not in ("simulator", "mainnet", "testnet"):
+    raise RuntimeError(f"BLOCKCHAIN_MODE must be simulator, mainnet, or testnet when BLOCKCHAIN_ENABLED=true; got '{BLOCKCHAIN_MODE}'")
+if not BLOCKCHAIN_ENABLED and BLOCKCHAIN_MODE != "disabled":
+    raise RuntimeError(f"BLOCKCHAIN_MODE must be 'disabled' when BLOCKCHAIN_ENABLED=false; got '{BLOCKCHAIN_MODE}'")
 
 bot = Bot(
     token=BOT_TOKEN,
@@ -58,6 +66,9 @@ bot = Bot(
 dp = Dispatcher()
 dp.include_router(router)
 database: Database | None = None
+
+# Track pending USDT releases that need user signature
+pending_releases: dict[int, dict] = {}  # release_id -> deal info
 
 
 async def on_startup(bot: Bot) -> None:
@@ -68,13 +79,14 @@ async def on_startup(bot: Bot) -> None:
         [
             BotCommand(command="start", description="Start Kora Escrow"),
             BotCommand(command="help", description="Show help and safety information"),
-            BotCommand(command="wallet", description="Connect TronLink wallet"),
             BotCommand(command="escrow", description="Create a deal invitation"),
             BotCommand(command="my_deals", description="View your deal records"),
             BotCommand(command="dispute", description="Flag a deal for review"),
             BotCommand(command="admin_orders", description="Admin: view active deals"),
             BotCommand(command="cancel_deal", description="Cancel an unjoined deal"),
             BotCommand(command="cancel", description="Cancel the current action"),
+            BotCommand(command="status", description="Check deal status"),
+            BotCommand(command="support", description="Contact support"),
         ]
     )
     await bot.set_webhook(
@@ -102,7 +114,8 @@ async def health(_request: web.Request) -> web.Response:
     return web.json_response({
         "status": "ok",
         "service": "kora-escrow-bot",
-        "blockchain_enabled": True,
+        "blockchain_enabled": False,
+        "blockchain_mode": BLOCKCHAIN_MODE,
         "database_status": db_status,
     })
 
