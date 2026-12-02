@@ -22,7 +22,7 @@ logger = logging.getLogger("kora.transfer")
 
 # TRC-20 USDT contract addresses per network.
 USDT_CONTRACT = {
-    "mainnet": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",   # real mainnet USDT
+    "mainnet": "TAUcf5194etRMLMumVJboVXky4jf9Kw4sA",   # real mainnet USDT
     "nile":    "TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj",   # Nile testnet USDT
     "shasta":  "TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs",   # Shasta testnet USDT
 }

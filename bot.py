@@ -132,7 +132,7 @@ async def on_startup(bot: Bot) -> None:
     await bot.set_webhook(
         url=f"{WEBHOOK_URL}{WEBHOOK_PATH}",
         secret_token=WEBHOOK_SECRET,
-        drop_pending_updates=False,
+        drop_pending_updates=True,  # Clear pending updates on startup for faster command response
         allowed_updates=dp.resolve_used_update_types(),
     )
     logger.info(

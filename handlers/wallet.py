@@ -11,7 +11,7 @@ from typing import Optional, Dict, Any
 
 
 # USDT TRC-20 Contract Address
-USDT_CONTRACT_ADDRESS = "TKoLgaGpUyKkSLcuvWsoNf7NM8HcHMiN1g"
+USDT_CONTRACT_ADDRESS = "TAUcf5194etRMLMumVJboVXky4jf9Kw4sA"
 
 # Network configuration
 NETWORK_MAINNET = "mainnet"

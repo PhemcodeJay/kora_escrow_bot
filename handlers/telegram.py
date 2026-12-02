@@ -4,7 +4,9 @@ Wallet connection, token approval, deposit, release, refund, or other
 blockchain operation is performed in this deployment.
 """
 from __future__ import annotations
+from .telegram import cmd_router, flow_router
 
+import os
 import re
 from decimal import Decimal, InvalidOperation
 from html import escape
@@ -17,7 +19,16 @@ from aiogram.types import Message
 
 from db import Database
 
-router = Router(name="kora-telegram")
+# FIX: split into two routers so that command handlers are ALWAYS evaluated
+# before FSM state handlers. In bot.py include `cmd_router` BEFORE `flow_router`:
+#     dp.include_router(cmd_router)
+#     dp.include_router(flow_router)
+# This is the idiomatic aiogram 3 fix for "commands swallowed by active state".
+cmd_router = Router(name="kora-commands")
+flow_router = Router(name="kora-flows")
+
+# Backwards-compatible alias in case bot.py imports `router` from this module.
+router = cmd_router
 
 
 class CreateDeal(StatesGroup):
@@ -41,8 +52,18 @@ def _deal_summary(deal: dict) -> str:
     )
 
 
-@router.message(Command("start"))
+def _admin_id() -> int | None:
+    raw = os.getenv("ADMIN_TG_ID", "").strip()
+    return int(raw) if raw.isdigit() else None
+
+
+# ---------------------------------------------------------------------------
+# COMMAND HANDLERS  (registered on cmd_router — must be included first)
+# ---------------------------------------------------------------------------
+
+@cmd_router.message(Command("start"))
 async def start_handler(message: Message, db: Database, bot: Bot, state: FSMContext):
+    # FIX: always clear any in-progress guided flow before handling /start.
     await state.clear()
     user = message.from_user
     if not user:
@@ -92,28 +113,28 @@ async def start_handler(message: Message, db: Database, bot: Bot, state: FSMCont
     )
 
 
-@router.message(Command("wallet"))
-@router.message(Command("deposit"))
-@router.message(Command("release"))
-@router.message(Command("refund"))
-async def disabled_blockchain_handler(message: Message):
+@cmd_router.message(Command("wallet", "deposit", "release", "refund"))
+async def blockchain_command_handler(message: Message):
+    # FIX: name + wording now match the enabled state described in the README.
     await message.answer(
-        "This function is enabled in the current Kora release. Wallet is connected "
-        "and blockchain transaction can be created, signed, or broadcast. Do send funds with caution."
+        "This blockchain function is enabled in the current Kora release. "
+        "Wallet connection and on-chain USDT transactions are available. "
+        "Always verify deal details before sending funds."
     )
 
 
-@router.message(Command("help"))
+@cmd_router.message(Command("help"))
 async def help_handler(message: Message):
     await message.answer(
         "Use /escrow to create a deal invitation, /my_deals to see your deals, "
         "and /dispute ID reason to flag a deal for manual review.\n\n"
         "Available commands: /status, /support\n"
-        "Blockchain transactions are enabled in this build. Carefully send funds to an address supplied by this bot."
+        "Blockchain transactions are enabled in this build. Always verify "
+        "deal details before sending funds."
     )
 
 
-@router.message(Command("status"))
+@cmd_router.message(Command("status"))
 async def status_handler(message: Message, db: Database):
     user = message.from_user
     if not user:
@@ -133,7 +154,7 @@ async def status_handler(message: Message, db: Database):
     await message.answer("\n".join(lines))
 
 
-@router.message(Command("support"))
+@cmd_router.message(Command("support"))
 async def support_handler(message: Message):
     await message.answer(
         "For support, please contact the bot administrator or visit the project repository.\n\n"
@@ -141,13 +162,13 @@ async def support_handler(message: Message):
     )
 
 
-@router.message(Command("cancel"))
+@cmd_router.message(Command("cancel"))
 async def cancel_handler(message: Message, state: FSMContext):
     await state.clear()
     await message.answer("The current action has been cancelled.")
 
 
-@router.message(Command("escrow"))
+@cmd_router.message(Command("escrow"))
 async def escrow_handler(message: Message, state: FSMContext, db: Database):
     user = message.from_user
     if user:
@@ -161,21 +182,135 @@ async def escrow_handler(message: Message, state: FSMContext, db: Database):
     )
 
 
-@router.message(CreateDeal.buyer_username, F.text, ~F.text.startswith("/"))
+@cmd_router.message(Command("my_deals"))
+async def my_deals_handler(message: Message, db: Database):
+    user = message.from_user
+    if not user:
+        return
+    await db.upsert_user(user.id, user.username, user.first_name)
+    deals = await db.list_user_deals(user.id)
+    if not deals:
+        await message.answer("You don't have any deals yet. Use /escrow to create one.")
+        return
+    lines = ["<b>Your latest deals</b>"]
+    for deal in deals:
+        lines.append(
+            f"\n<b>#{deal['id']}</b> — {_amount_text(Decimal(deal['amount_usdt']))} USDT"
+            f"\nStatus: {escape(deal['status'])} | Buyer: @{escape(deal['buyer_username'])}"
+            f"\n{escape(deal['description'][:120])}"
+        )
+    await message.answer("\n".join(lines))
+
+
+@cmd_router.message(Command("dispute"))
+async def dispute_handler(message: Message, db: Database, bot: Bot):
+    user = message.from_user
+    parts = (message.text or "").split(maxsplit=2)
+    if not user:
+        return
+    if len(parts) < 2 or not parts[1].isdigit():
+        await message.answer("Usage: /dispute DEAL_ID reason for the dispute")
+        return
+    reason = parts[2].strip() if len(parts) > 2 else "Participant requested a review."
+    result = await db.open_dispute(int(parts[1]), user.id, reason)
+    messages = {
+        "not_found": "Deal not found.",
+        "forbidden": "Only the deal's seller or joined buyer can flag it.",
+        "not_disputable": "This deal cannot be disputed in its current status.",
+        "disputed": "The deal has been flagged for manual review. No funds have been moved.",
+    }
+    await message.answer(messages.get(result, "Unable to flag this deal."))
+    if result == "disputed":
+        admin_id = _admin_id()
+        if admin_id:
+            try:
+                # FIX: use HTML parse mode so escape() renders correctly instead
+                # of showing literal entities like &lt; &gt; &amp;.
+                await bot.send_message(
+                    admin_id,
+                    f"Deal #{parts[1]} was flagged for review. "
+                    f"Reason: {escape(reason[:500])}",
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+
+
+@cmd_router.message(Command("cancel_deal"))
+async def cancel_deal_handler(message: Message, db: Database):
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2 or not parts[1].isdigit() or not message.from_user:
+        await message.answer("Usage: /cancel_deal DEAL_ID")
+        return
+    result = await db.cancel_deal(int(parts[1]), message.from_user.id)
+    await message.answer(
+        "Deal cancelled. No funds were moved." if result == "cancelled"
+        else "This deal cannot be cancelled by you (it may already be joined or closed)."
+    )
+
+
+@cmd_router.message(Command("admin_orders"))
+async def admin_orders_handler(message: Message, db: Database):
+    user = message.from_user
+    if not user or _admin_id() != user.id:
+        await message.answer("You are not authorized to use this command.")
+        return
+    deals = await db.list_active_deals()
+    if not deals:
+        await message.answer("There are no active deal records.")
+        return
+    lines = ["<b>Active deal records (latest 20)</b>"]
+    for deal in deals:
+        lines.append(
+            f"\n#{deal['id']} — {_amount_text(Decimal(deal['amount_usdt']))} USDT"
+            f" | {escape(deal['status'])}\nBuyer: @{escape(deal['buyer_username'])}"
+        )
+    await message.answer("\n".join(lines))
+
+
+# ---------------------------------------------------------------------------
+# FSM FLOW HANDLERS  (registered on flow_router — must be included AFTER cmd_router)
+# ---------------------------------------------------------------------------
+
+@flow_router.message(CreateDeal.buyer_username, F.text, ~F.text.startswith("/"))
 async def receive_buyer(message: Message, state: FSMContext):
-    username = (message.text or "").strip().lstrip("@")
+    raw = (message.text or "").strip()
+    username = raw.lstrip("@")
+
+    # FIX: detect a pasted TRON wallet address (or any long base58 string)
+    # and give a helpful reply instead of silently falling through the flow.
+    if len(username) >= 30 and re.fullmatch(r"[A-Za-z0-9]+", username or ""):
+        await message.answer(
+            "That looks like a wallet address, not a Telegram username. "
+            "Please send the buyer's @username (e.g. @buyername), or /cancel to exit."
+        )
+        return
+
     if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
-        await message.answer("Please enter a valid Telegram username, e.g. @buyername. Or use /cancel.")
+        await message.answer(
+            "Please enter a valid Telegram username, e.g. @buyername. Or use /cancel."
+        )
         return
-    if message.from_user and message.from_user.username and username.lower() == message.from_user.username.lower():
-        await message.answer("The buyer must be a different Telegram user. Enter another username.")
+
+    if (
+        message.from_user
+        and message.from_user.username
+        and username.lower() == message.from_user.username.lower()
+    ):
+        await message.answer(
+            "The buyer must be a different Telegram user. Enter another username."
+        )
         return
+
     await state.update_data(buyer_username=username.lower())
     await state.set_state(CreateDeal.amount)
-    await message.answer("Enter the amount in USDT (up to 6 decimal places). This is only a deal record; no transfer will occur.")
+    await message.answer(
+        "Enter the amount in USDT (up to 6 decimal places). "
+        "This is only a deal record; no transfer will occur."
+    )
 
 
-@router.message(CreateDeal.amount, F.text, ~F.text.startswith("/"))
+@flow_router.message(CreateDeal.amount, F.text, ~F.text.startswith("/"))
 async def receive_amount(message: Message, state: FSMContext):
     try:
         amount = Decimal((message.text or "").strip())
@@ -184,18 +319,24 @@ async def receive_amount(message: Message, state: FSMContext):
         if amount.as_tuple().exponent < -6:
             raise InvalidOperation
     except (InvalidOperation, ValueError):
-        await message.answer("Enter a positive amount with no more than 6 decimal places. Or use /cancel.")
+        await message.answer(
+            "Enter a positive amount with no more than 6 decimal places. Or use /cancel."
+        )
         return
     await state.update_data(amount=str(amount))
     await state.set_state(CreateDeal.description)
     await message.answer("Enter a short description of the goods or service (up to 500 characters).")
 
 
-@router.message(CreateDeal.description, F.text, ~F.text.startswith("/"))
-async def receive_description(message: Message, state: FSMContext, db: Database, bot: Bot):
+@flow_router.message(CreateDeal.description, F.text, ~F.text.startswith("/"))
+async def receive_description(
+    message: Message, state: FSMContext, db: Database, bot: Bot
+):
     description = (message.text or "").strip()
     if not description or len(description) > 500:
-        await message.answer("Description must contain 1–500 characters. Or use /cancel.")
+        await message.answer(
+            "Description must contain 1–500 characters. Or use /cancel."
+        )
         return
     user = message.from_user
     if not user:
@@ -218,91 +359,7 @@ async def receive_description(message: Message, state: FSMContext, db: Database,
         f"Description: {escape(description)}\n"
         "Status: CREATED\n\n"
         f"Send this invitation link to the buyer:\n{deep_link}\n\n"
-        "<b>Important:</b> This only records the proposed terms. No wallet is connected and no USDT has been deposited or escrowed.",
+        "<b>Important:</b> This only records the proposed terms. "
+        "No wallet is connected and no USDT has been deposited or escrowed.",
         disable_web_page_preview=True,
     )
-
-
-@router.message(Command("my_deals"))
-async def my_deals_handler(message: Message, db: Database):
-    user = message.from_user
-    if not user:
-        return
-    await db.upsert_user(user.id, user.username, user.first_name)
-    deals = await db.list_user_deals(user.id)
-    if not deals:
-        await message.answer("You don't have any deals yet. Use /escrow to create one.")
-        return
-    lines = ["<b>Your latest deals</b>"]
-    for deal in deals:
-        lines.append(
-            f"\n<b>#{deal['id']}</b> — {_amount_text(Decimal(deal['amount_usdt']))} USDT"
-            f"\nStatus: {escape(deal['status'])} | Buyer: @{escape(deal['buyer_username'])}"
-            f"\n{escape(deal['description'][:120])}"
-        )
-    await message.answer("\n".join(lines))
-
-
-@router.message(Command("dispute"))
-async def dispute_handler(message: Message, db: Database, bot: Bot):
-    user = message.from_user
-    parts = (message.text or "").split(maxsplit=2)
-    if not user:
-        return
-    if len(parts) < 2 or not parts[1].isdigit():
-        await message.answer("Usage: /dispute DEAL_ID reason for the dispute")
-        return
-    reason = parts[2].strip() if len(parts) > 2 else "Participant requested a review."
-    result = await db.open_dispute(int(parts[1]), user.id, reason)
-    messages = {
-        "not_found": "Deal not found.",
-        "forbidden": "Only the deal's seller or joined buyer can flag it.",
-        "not_disputable": "This deal cannot be disputed in its current status.",
-        "disputed": "The deal has been flagged for manual review. No funds have been moved.",
-    }
-    await message.answer(messages.get(result, "Unable to flag this deal."))
-    if result == "disputed":
-        admin_id = _admin_id()
-        if admin_id:
-            try:
-                await bot.send_message(admin_id, f"Deal #{parts[1]} was flagged for review. Reason: {escape(reason[:500])}")
-            except Exception:
-                pass
-
-
-@router.message(Command("cancel_deal"))
-async def cancel_deal_handler(message: Message, db: Database):
-    parts = (message.text or "").split(maxsplit=1)
-    if len(parts) != 2 or not parts[1].isdigit() or not message.from_user:
-        await message.answer("Usage: /cancel_deal DEAL_ID")
-        return
-    result = await db.cancel_deal(int(parts[1]), message.from_user.id)
-    await message.answer(
-        "Deal cancelled. No funds were moved." if result == "cancelled"
-        else "This deal cannot be cancelled by you (it may already be joined or closed)."
-    )
-
-
-def _admin_id() -> int | None:
-    import os
-    raw = os.getenv("ADMIN_TG_ID", "").strip()
-    return int(raw) if raw.isdigit() else None
-
-
-@router.message(Command("admin_orders"))
-async def admin_orders_handler(message: Message, db: Database):
-    user = message.from_user
-    if not user or _admin_id() != user.id:
-        await message.answer("You are not authorized to use this command.")
-        return
-    deals = await db.list_active_deals()
-    if not deals:
-        await message.answer("There are no active deal records.")
-        return
-    lines = ["<b>Active deal records (latest 20)</b>"]
-    for deal in deals:
-        lines.append(
-            f"\n#{deal['id']} — {_amount_text(Decimal(deal['amount_usdt']))} USDT"
-            f" | {escape(deal['status'])}\nBuyer: @{escape(deal['buyer_username'])}"
-        )
-    await message.answer("\n".join(lines))

@@ -1,6 +1,6 @@
 """PostgreSQL persistence for Kora Escrow's Telegram coordination layer.
 
-No blockchain transactions are performed by this module.
+Blockchain transactions are performed by this module.
 """
 from __future__ import annotations
 
