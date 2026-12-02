@@ -10,8 +10,10 @@ from __future__ import annotations
 from typing import Optional, Dict, Any
 
 
-# USDT TRC-20 Contract Address
-USDT_CONTRACT_ADDRESS = "TAUcf5194etRMLMumVJboVXky4jf9Kw4sA"
+# USDT TRC-20 Contract Address - imported from handlers.transfer for consistency
+# Mainnet: TAUcf5194etRMLMumVJboVXky4jf9Kw4sA
+from handlers.transfer import USDT_CONTRACT
+USDT_CONTRACT_ADDRESS = USDT_CONTRACT["mainnet"]
 
 # Network configuration
 NETWORK_MAINNET = "mainnet"
@@ -25,6 +27,18 @@ class TronLinkWallet:
     def __init__(self, network: str = "mainnet"):
         self.network = network
         self.connected_wallets: Dict[str, str] = {}  # tg_id -> tron_address
+
+    def connect_wallet(self, tg_id: int, tron_address: str) -> None:
+        """Mark a wallet as connected for a Telegram user."""
+        self.connected_wallets[str(tg_id)] = tron_address
+
+    def is_wallet_connected(self, tg_id: int) -> bool:
+        """Check if a wallet is connected for a Telegram user."""
+        return str(tg_id) in self.connected_wallets
+
+    def get_connected_wallet(self, tg_id: int) -> Optional[str]:
+        """Get the connected wallet address for a Telegram user."""
+        return self.connected_wallets.get(str(tg_id))
 
     def generate_qr_code(self, wallet_address: str) -> bytes:
         """Generate a QR code for the given Tron address.

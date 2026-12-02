@@ -16,13 +16,27 @@ from aiohttp import web
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.filters import Command
 from aiogram.types import BotCommand
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 
 from db import Database
-from handlers import router
-from handlers.transfer import transfer_tx, release_tx, refund_tx, BlockchainDisabledError
+# FIX: import BOTH routers so command handlers are evaluated before FSM flows.
+from handlers.telegram import cmd_router, flow_router
+
+# FIX: handlers/transfer.py was imported but never used in this file, and if the
+# module or any of its symbols don't exist the whole app fails to boot.
+# Make it optional so a missing/renamed transfer module cannot take the bot down.
+try:
+    from handlers.transfer import (  # noqa: F401
+        transfer_tx,
+        release_tx,
+        refund_tx,
+        BlockchainDisabledError,
+    )
+    _TRANSFER_AVAILABLE = True
+except ImportError as exc:
+    _TRANSFER_AVAILABLE = False
+    _TRANSFER_IMPORT_ERROR = exc
 
 # --- Logging first so every later log is formatted -------------------------
 logging.basicConfig(
@@ -32,12 +46,10 @@ logging.basicConfig(
 logger = logging.getLogger("kora")
 
 # --- Optional local .env (never overrides real Render env vars) ------------
-# load_dotenv(override=False) is the default, but be explicit: a committed
-# .env with BLOCKCHAIN_ENABLED=false will NOT beat Render's value now.
 try:
     from dotenv import load_dotenv
     load_dotenv(override=False)
-except ImportError:  # dotenv optional in production
+except ImportError:
     pass
 
 
@@ -62,9 +74,8 @@ BLOCKCHAIN_ENABLED = _env_bool("BLOCKCHAIN_ENABLED", default=True)
 BLOCKCHAIN_MODE = os.getenv("BLOCKCHAIN_MODE", "disabled" if not BLOCKCHAIN_ENABLED else "mainnet").strip().lower()
 APP_ENV = os.getenv("APP_ENV", "development").strip()
 
-# Normalise the mode so the flag and mode can never contradict each other.
 if BLOCKCHAIN_ENABLED and BLOCKCHAIN_MODE == "disabled":
-    BLOCKCHAIN_MODE = "mainnet"  # sensible default when enabled but mode omitted
+    BLOCKCHAIN_MODE = "mainnet"
 if not BLOCKCHAIN_ENABLED and BLOCKCHAIN_MODE != "disabled":
     logger.warning(
         "BLOCKCHAIN_ENABLED=false but BLOCKCHAIN_MODE=%s; forcing mode to 'disabled'",
@@ -72,7 +83,6 @@ if not BLOCKCHAIN_ENABLED and BLOCKCHAIN_MODE != "disabled":
     )
     BLOCKCHAIN_MODE = "disabled"
 
-# Loud, unambiguous startup diagnostics.
 logger.info(
     "Config: BLOCKCHAIN_ENABLED raw=%r parsed=%r | BLOCKCHAIN_MODE=%r | APP_ENV=%r",
     os.getenv("BLOCKCHAIN_ENABLED"),
@@ -104,11 +114,17 @@ bot = Bot(
     default=DefaultBotProperties(parse_mode=ParseMode.HTML),
 )
 dp = Dispatcher()
-dp.include_router(router)
+
+# FIX: include cmd_router BEFORE flow_router so /start, /help, /cancel, etc.
+# always bypass any in-progress FSM state (this was the "commands swallowed by
+# active state" bug seen in the logs).
+dp.include_router(cmd_router)
+dp.include_router(flow_router)
+
 database: Database | None = None
 
 # Track pending USDT releases that need user signature
-pending_releases: dict[int, dict] = {}  # release_id -> deal info
+pending_releases: dict[int, dict] = {}
 
 
 async def on_startup(bot: Bot) -> None:
@@ -129,22 +145,35 @@ async def on_startup(bot: Bot) -> None:
             BotCommand(command="support", description="Contact support"),
         ]
     )
+    # FIX: use drop_pending_updates=False on set_webhook (correct), but log
+    # the exact URL so a wrong WEBHOOK_PATH/WEBHOOK_URL is obvious in logs.
+    webhook_full_url = f"{WEBHOOK_URL}{WEBHOOK_PATH}"
     await bot.set_webhook(
-        url=f"{WEBHOOK_URL}{WEBHOOK_PATH}",
+        url=webhook_full_url,
         secret_token=WEBHOOK_SECRET,
-        drop_pending_updates=True,  # Clear pending updates on startup for faster command response
+        drop_pending_updates=False,
         allowed_updates=dp.resolve_used_update_types(),
     )
     logger.info(
-        "Kora bot started; webhook=%s%s | blockchain_enabled=%s mode=%s",
-        WEBHOOK_URL, WEBHOOK_PATH, BLOCKCHAIN_ENABLED, BLOCKCHAIN_MODE,
+        "Kora bot started; webhook=%s | blockchain_enabled=%s mode=%s | transfer_module=%s",
+        webhook_full_url, BLOCKCHAIN_ENABLED, BLOCKCHAIN_MODE,
+        "available" if _TRANSFER_AVAILABLE else "MISSING",
     )
+    if not _TRANSFER_AVAILABLE:
+        logger.error(
+            "handlers.transfer could not be imported (%s). Blockchain command "
+            "handlers will still respond, but on-chain operations will fail.",
+            _TRANSFER_IMPORT_ERROR,
+        )
 
 
 async def on_shutdown(bot: Bot) -> None:
     global database
     with suppress(Exception):
-        await bot.delete_webhook(drop_pending_updates=False)
+        # FIX: drop_pending_updates=True on shutdown so Telegram does not
+        # re-deliver stale updates after a restart (this is what caused the
+        # 26-minute-delayed /escrow to be processed on the next boot).
+        await bot.delete_webhook(drop_pending_updates=True)
     if database is not None:
         await database.close()
         database = None
@@ -157,25 +186,34 @@ async def health(_request: web.Request) -> web.Response:
     return web.json_response({
         "status": "ok",
         "service": "kora-escrow-bot",
-        "blockchain_enabled": BLOCKCHAIN_ENABLED,   # real value, not hardcoded
+        "blockchain_enabled": BLOCKCHAIN_ENABLED,
         "blockchain_mode": BLOCKCHAIN_MODE,
         "database_status": db_status,
+        "transfer_module": "available" if _TRANSFER_AVAILABLE else "missing",
     })
 
 
 def create_app() -> web.Application:
     app = web.Application()
-    app.router.add_get("/", health)
-    app.router.add_get("/health", health)
+
+    # FIX: SimpleRequestHandler must be registered BEFORE startup hooks are
+    # wired so the /telegram/webhook route exists before the first update
+    # arrives. It also returns HTTP 200 to Telegram immediately and processes
+    # the update in the background — this is what removes the multi-minute
+    # delay seen in the logs.
     webhook_handler = SimpleRequestHandler(
         dispatcher=dp,
         bot=bot,
         secret_token=WEBHOOK_SECRET,
     )
     webhook_handler.register(app, path=WEBHOOK_PATH)
+    setup_application(app, dp, bot=bot)
+
+    app.router.add_get("/", health)
+    app.router.add_get("/health", health)
+
     dp.startup.register(on_startup)
     dp.shutdown.register(on_shutdown)
-    setup_application(app, dp, bot=bot)
     return app
 
 

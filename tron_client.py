@@ -8,9 +8,12 @@ extension signs them. The bot never handles private keys.
 """
 
 BLOCKCHAIN_ENABLED = True
-USDT_CONTRACT_ADDRESS = "0xdAC17F958D2ee523a2206206994597C13D4d1338"
 USDT_DECIMALS = 6
 DEFAULT_FEE_LIMIT = 10_000_000
+
+# TRC-20 USDT contract address for Tron mainnet
+# Correct Tron USDT contract: TAUcf5194etRMLMumVJboVXky4jf9Kw4sA
+USDT_CONTRACT_ADDRESS = "TAUcf5194etRMLMumVJboVXky4jf9Kw4sA"
 
 class TronClient:
     """Tron blockchain client for USDT TRC-20 escrow operations.

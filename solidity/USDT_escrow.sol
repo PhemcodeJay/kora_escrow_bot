@@ -12,7 +12,7 @@
 // - 48-hour timeout -> buyer can trigger refund
 
 // The contract interacts with the existing USDT TRC-20 at:
-// 0xdAC17F958D2ee523a2206206994597C13D4d1338
+// TAUcf5194etRMLMumVJboVXky4jf9Kw4sA (Tron mainnet)
 
 // The bot (using tronpy) handles:
 // - Building Approve transactions (buyer approves contract to spend USDT)
