@@ -1,131 +1,164 @@
 """USDT TRC-20 Transfer handler for Kora Escrow bot.
 
-Enables USDT transfer, release, and refund transactions. All signed by user wallet via TronLink QR code.
-The bot builds unsigned transaction payloads; the user's TronLink extension signs them.
+Builds UNSIGNED USDT transfer / release / refund payloads for TronLink.
+The bot NEVER sees or stores private keys — the user's wallet signs.
+
+Gating: every public function calls _require_enabled() first, which raises
+BlockchainDisabledError when BLOCKCHAIN_ENABLED is false.
 """
 
 from __future__ import annotations
 
-from decimal import Decimal
-from typing import Dict, Any, Optional
+import logging
+from decimal import Decimal, InvalidOperation
+from typing import Any, Optional
 
 from tronpy import Tron
 from tronpy.providers import HTTPProvider
 
-USDT_CONTRACT_ADDRESS = "TJVXZNNCYL2XQRbffhttr68F47kwvcwBua"
+from config import BLOCKCHAIN_ENABLED, BLOCKCHAIN_MODE
+
+logger = logging.getLogger("kora.transfer")
+
+# TRC-20 USDT contract addresses per network.
+USDT_CONTRACT = {
+    "mainnet": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",   # real mainnet USDT
+    "nile":    "TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj",   # Nile testnet USDT
+    "shasta":  "TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs",   # Shasta testnet USDT
+}
+
 NETWORK_MAINNET = "mainnet"
 NETWORK_NILE = "nile"
 NETWORK_SHASTA = "shasta"
-DEFAULT_FEE_LIMIT = 10_000_000
+DEFAULT_FEE_LIMIT = 10_000_000   # 10 TRX
+USDT_DECIMALS = 6
+USDT_SCALE = 10 ** USDT_DECIMALS
 
 
 class BlockchainDisabledError(RuntimeError):
-    pass
+    """Raised when a blockchain operation is attempted while disabled."""
 
 
-def _get_tron(network):
-    provider = HTTPProvider(network)
-    return Tron(provider)
+class BlockchainConfigError(RuntimeError):
+    """Raised for invalid network/amount configuration."""
 
 
-def check_balance(address, api_key, network=NETWORK_MAINNET):
+# --- Gating -----------------------------------------------------------------
+def _require_enabled() -> None:
+    if not BLOCKCHAIN_ENABLED:
+        raise BlockchainDisabledError(
+            "Blockchain operations are disabled (BLOCKCHAIN_ENABLED=false)."
+        )
+
+
+def _resolve_network(network: str) -> str:
+    """Map a network name to a supported network and validate the mode."""
+    n = (network or "").strip().lower()
+    if n not in USDT_CONTRACT:
+        raise BlockchainConfigError(f"Unsupported network: {network!r}")
+    # Never allow a testnet build to touch mainnet (and vice-versa).
+    if BLOCKCHAIN_MODE in ("simulator", "testnet") and n == NETWORK_MAINNET:
+        raise BlockchainConfigError(
+            f"Refusing mainnet operation while BLOCKCHAIN_MODE={BLOCKCHAIN_MODE!r}"
+        )
+    if BLOCKCHAIN_MODE == "mainnet" and n != NETWORK_MAINNET:
+        raise BlockchainConfigError(
+            f"Refusing {n} operation while BLOCKCHAIN_MODE='mainnet'"
+        )
+    return n
+
+
+def _get_tron(network: str) -> Tron:
+    # tronpy expects "mainnet"/"nile"/"shasta"; HTTPProvider handles the URL.
+    return Tron(HTTPProvider(network))
+
+
+def _to_raw_amount(amount) -> int:
     try:
-        c = _get_tron(network)
-        con = c.contract(USDT_CONTRACT_ADDRESS)
-        raw = con.balanceOf(address)
-        return Decimal(raw) / Decimal(10**6)
-    except Exception as e:
-        print(f"Error: {e}")
+        d = Decimal(str(amount))
+    except (InvalidOperation, ValueError) as e:
+        raise BlockchainConfigError(f"Invalid amount: {amount!r}") from e
+    if d <= 0:
+        raise BlockchainConfigError("Amount must be positive")
+    raw = int(d * USDT_SCALE)
+    if raw <= 0:
+        raise BlockchainConfigError("Amount rounds to zero USDT")
+    return raw
+
+
+# --- Read-only helpers ------------------------------------------------------
+def check_balance(address: str, api_key: Optional[str] = None, network: str = NETWORK_MAINNET) -> Optional[Decimal]:
+    _require_enabled()
+    try:
+        net = _resolve_network(network)
+        con = _get_tron(net).contract(USDT_CONTRACT[net])
+        return Decimal(con.balanceOf(address)) / USDT_SCALE
+    except BlockchainDisabledError:
+        raise
+    except Exception:
+        logger.exception("check_balance failed for %s on %s", address, network)
         return None
 
 
-def check_allowance(owner, spender, api_key, network=NETWORK_MAINNET):
+def check_allowance(owner: str, spender: str, api_key: Optional[str] = None,
+                    network: str = NETWORK_MAINNET) -> Optional[Decimal]:
+    _require_enabled()
     try:
-        c = _get_tron(network)
-        con = c.contract(USDT_CONTRACT_ADDRESS)
-        raw = con.allowance(owner, spender)
-        return Decimal(raw) / Decimal(10**6)
-    except Exception as e:
-        print(f"Error: {e}")
+        net = _resolve_network(network)
+        con = _get_tron(net).contract(USDT_CONTRACT[net])
+        return Decimal(con.allowance(owner, spender)) / USDT_SCALE
+    except BlockchainDisabledError:
+        raise
+    except Exception:
+        logger.exception("check_allowance failed for %s→%s", owner, spender)
         return None
 
 
-def transfer_tx(from_addr, to_addr, amount, api_key, network=NETWORK_MAINNET, fee=DEFAULT_FEE_LIMIT):
-    """Build UNSIGNED USDT transfer payload for TronLink to sign.
-    The bot NEVER sees or stores private keys.
-    """
-    try:
-        c = _get_tron(network)
-        con = c.contract(USDT_CONTRACT_ADDRESS)
-        raw_amount = int(amount * 10**6)
-        txn = con.transfer(to_addr, raw_amount)
-        # Return unsigned payload - user's TronLink signs it
-        return {
-            "from": from_addr,
-            "to": to_addr,
-            "fee_limit": fee,
-            "energy_fee_limit": fee,
-            "net_fee": 0,
-            "call_data": txn.data(),
-            "visible": False,
-            "raw_hex": txn._to_dict(),
-            "amount": str(amount),
-            "api_key": api_key,
-            "network": network,
-            "instructions": "Sign this transaction in your TronLink extension",
-        }
-    except Exception as e:
-        print(f"Error: {e}")
-        return None
+# --- Unsigned transaction builders -----------------------------------------
+def _build_unsigned(kind: str, from_addr: str, to_addr: str, amount,
+                    api_key: Optional[str], network: str, fee: int) -> dict[str, Any]:
+    _require_enabled()
+    if not from_addr or not to_addr:
+        raise BlockchainConfigError("from_addr and to_addr are required")
+    net = _resolve_network(network)
+    raw_amount = _to_raw_amount(amount)
+
+    con = _get_tron(net).contract(USDT_CONTRACT[net])
+    txn = con.transfer(to_addr, raw_amount)   # transfer() builds the unsigned tx
+
+    return {
+        "kind": kind,
+        "from": from_addr,
+        "to": to_addr,
+        "contract": USDT_CONTRACT[net],
+        "network": net,
+        "amount": str(Decimal(str(amount))),
+        "raw_amount": raw_amount,
+        "fee_limit": fee,
+        # NOTE: TronLink signs `raw_hex`; call_data is informational only.
+        "raw_hex": txn._to_dict(),
+        "call_data": txn.data(),
+        "visible": False,
+        "instructions": (
+            f"Open TronLink, review the {kind} of {amount} USDT to {to_addr}, "
+            "and sign the transaction."
+        ),
+    }
 
 
-def release_tx(from_addr, to_addr, amount, api_key, network=NETWORK_MAINNET, fee=DEFAULT_FEE_LIMIT):
-    """Build UNSIGNED USDT release payload for TronLink to sign."""
-    try:
-        c = _get_tron(network)
-        con = c.contract(USDT_CONTRACT_ADDRESS)
-        raw_amount = int(amount * 10**6)
-        txn = con.release(to_addr, raw_amount)
-        return {
-            "from": from_addr,
-            "to": to_addr,
-            "fee_limit": fee,
-            "energy_fee_limit": fee,
-            "net_fee": 0,
-            "call_data": txn.data(),
-            "visible": False,
-            "raw_hex": txn._to_dict(),
-            "amount": str(amount),
-            "api_key": api_key,
-            "network": network,
-            "instructions": "Sign this transaction in your TronLink extension",
-        }
-    except Exception as e:
-        print(f"Error: {e}")
-        return None
+def transfer_tx(from_addr: str, to_addr: str, amount, api_key: Optional[str] = None,
+                network: str = NETWORK_MAINNET, fee: int = DEFAULT_FEE_LIMIT) -> dict[str, Any]:
+    """Build an UNSIGNED USDT transfer payload for TronLink to sign."""
+    return _build_unsigned("transfer", from_addr, to_addr, amount, api_key, network, fee)
 
 
-def refund_tx(from_addr, to_addr, amount, api_key, network=NETWORK_MAINNET, fee=DEFAULT_FEE_LIMIT):
-    """Build UNSIGNED USDT refund payload for TronLink to sign."""
-    try:
-        c = _get_tron(network)
-        con = c.contract(USDT_CONTRACT_ADDRESS)
-        raw_amount = int(amount * 10**6)
-        txn = con.refund(to_addr, raw_amount)
-        return {
-            "from": from_addr,
-            "to": to_addr,
-            "fee_limit": fee,
-            "energy_fee_limit": fee,
-            "net_fee": 0,
-            "call_data": txn.data(),
-            "visible": False,
-            "raw_hex": txn._to_dict(),
-            "amount": str(amount),
-            "api_key": api_key,
-            "network": network,
-            "instructions": "Sign this transaction in your TronLink extension",
-        }
-    except Exception as e:
-        print(f"Error: {e}")
-        return None
+def release_tx(from_addr: str, to_addr: str, amount, api_key: Optional[str] = None,
+               network: str = NETWORK_MAINNET, fee: int = DEFAULT_FEE_LIMIT) -> dict[str, Any]:
+    """Build an UNSIGNED USDT release payload for TronLink to sign."""
+    return _build_unsigned("release", from_addr, to_addr, amount, api_key, network, fee)
+
+
+def refund_tx(from_addr: str, to_addr: str, amount, api_key: Optional[str] = None,
+              network: str = NETWORK_MAINNET, fee: int = DEFAULT_FEE_LIMIT) -> dict[str, Any]:
+    """Build an UNSIGNED USDT refund payload for TronLink to sign."""
+    return _build_unsigned("refund", from_addr, to_addr, amount, api_key, network, fee)

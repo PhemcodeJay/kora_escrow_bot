@@ -19,20 +19,36 @@ from aiogram.enums import ParseMode
 from aiogram.filters import Command
 from aiogram.types import BotCommand
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
-from dotenv import load_dotenv
 
 from db import Database
 from handlers import router
 from handlers.transfer import transfer_tx, release_tx, refund_tx, BlockchainDisabledError
 
-load_dotenv()
-
+# --- Logging first so every later log is formatted -------------------------
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO"),
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 logger = logging.getLogger("kora")
 
+# --- Optional local .env (never overrides real Render env vars) ------------
+# load_dotenv(override=False) is the default, but be explicit: a committed
+# .env with BLOCKCHAIN_ENABLED=false will NOT beat Render's value now.
+try:
+    from dotenv import load_dotenv
+    load_dotenv(override=False)
+except ImportError:  # dotenv optional in production
+    pass
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+# --- Required config --------------------------------------------------------
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 if DATABASE_URL.startswith("postgres://"):
@@ -40,10 +56,32 @@ if DATABASE_URL.startswith("postgres://"):
 WEBHOOK_PATH = os.getenv("WEBHOOK_PATH", "/telegram/webhook").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 WEBHOOK_URL = (os.getenv("WEBHOOK_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").rstrip("/")
-BLOCKCHAIN_ENABLED = os.getenv("BLOCKCHAIN_ENABLED", "true").strip().lower() in ("true", "1", "yes")
-BLOCKCHAIN_MODE = os.getenv("BLOCKCHAIN_MODE", "enabled").strip()
+
+# --- Blockchain config (authoritative) -------------------------------------
+BLOCKCHAIN_ENABLED = _env_bool("BLOCKCHAIN_ENABLED", default=False)
+BLOCKCHAIN_MODE = os.getenv("BLOCKCHAIN_MODE", "disabled" if not BLOCKCHAIN_ENABLED else "mainnet").strip().lower()
 APP_ENV = os.getenv("APP_ENV", "development").strip()
 
+# Normalise the mode so the flag and mode can never contradict each other.
+if BLOCKCHAIN_ENABLED and BLOCKCHAIN_MODE == "disabled":
+    BLOCKCHAIN_MODE = "mainnet"  # sensible default when enabled but mode omitted
+if not BLOCKCHAIN_ENABLED and BLOCKCHAIN_MODE != "disabled":
+    logger.warning(
+        "BLOCKCHAIN_ENABLED=false but BLOCKCHAIN_MODE=%s; forcing mode to 'disabled'",
+        BLOCKCHAIN_MODE,
+    )
+    BLOCKCHAIN_MODE = "disabled"
+
+# Loud, unambiguous startup diagnostics.
+logger.info(
+    "Config: BLOCKCHAIN_ENABLED raw=%r parsed=%r | BLOCKCHAIN_MODE=%r | APP_ENV=%r",
+    os.getenv("BLOCKCHAIN_ENABLED"),
+    BLOCKCHAIN_ENABLED,
+    BLOCKCHAIN_MODE,
+    APP_ENV,
+)
+
+# --- Config validation ------------------------------------------------------
 if not BOT_TOKEN:
     raise RuntimeError("BOT_TOKEN is required")
 if not DATABASE_URL:
@@ -55,10 +93,12 @@ if not WEBHOOK_PATH.startswith("/"):
 if not WEBHOOK_SECRET or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", WEBHOOK_SECRET):
     raise RuntimeError("WEBHOOK_SECRET is required and must contain only A-Z, a-z, 0-9, _ or -")
 if BLOCKCHAIN_ENABLED and BLOCKCHAIN_MODE not in ("simulator", "mainnet", "testnet"):
-    raise RuntimeError(f"BLOCKCHAIN_MODE must be simulator, mainnet, or testnet when BLOCKCHAIN_ENABLED=true; got '{BLOCKCHAIN_MODE}'")
-if not BLOCKCHAIN_ENABLED and BLOCKCHAIN_MODE != "disabled":
-    raise RuntimeError(f"BLOCKCHAIN_MODE must be 'disabled' when BLOCKCHAIN_ENABLED=false; got '{BLOCKCHAIN_MODE}'")
+    raise RuntimeError(
+        f"BLOCKCHAIN_MODE must be simulator, mainnet, or testnet when "
+        f"BLOCKCHAIN_ENABLED=true; got '{BLOCKCHAIN_MODE}'"
+    )
 
+# --- Bot / dispatcher -------------------------------------------------------
 bot = Bot(
     token=BOT_TOKEN,
     default=DefaultBotProperties(parse_mode=ParseMode.HTML),
@@ -95,7 +135,10 @@ async def on_startup(bot: Bot) -> None:
         drop_pending_updates=False,
         allowed_updates=dp.resolve_used_update_types(),
     )
-    logger.info("Kora bot started; webhook configured at %s%s", WEBHOOK_URL, WEBHOOK_PATH)
+    logger.info(
+        "Kora bot started; webhook=%s%s | blockchain_enabled=%s mode=%s",
+        WEBHOOK_URL, WEBHOOK_PATH, BLOCKCHAIN_ENABLED, BLOCKCHAIN_MODE,
+    )
 
 
 async def on_shutdown(bot: Bot) -> None:
@@ -114,7 +157,7 @@ async def health(_request: web.Request) -> web.Response:
     return web.json_response({
         "status": "ok",
         "service": "kora-escrow-bot",
-        "blockchain_enabled": False,
+        "blockchain_enabled": BLOCKCHAIN_ENABLED,   # real value, not hardcoded
         "blockchain_mode": BLOCKCHAIN_MODE,
         "database_status": db_status,
     })
