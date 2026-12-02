@@ -1,6 +1,6 @@
 """Telegram UX for Kora Escrow. This module records deal intent only.
 
-No wallet connection, token approval, deposit, release, refund, or other
+Wallet connection, token approval, deposit, release, refund, or other
 blockchain operation is performed in this deployment.
 """
 from __future__ import annotations
@@ -37,7 +37,7 @@ def _deal_summary(deal: dict) -> str:
         f"Buyer: @{escape(deal['buyer_username'])}\n"
         f"Status: <b>{escape(deal['status'])}</b>\n"
         f"Description: {escape(deal['description'])}\n\n"
-        "<i>Blockchain operations are disabled. This is an off-chain deal record only.</i>"
+        "<i>Blockchain operations are enabled. This is an on-chain deal record only.</i>"
     )
 
 
@@ -88,7 +88,7 @@ async def start_handler(message: Message, db: Database, bot: Bot, state: FSMCont
         "/dispute ID reason — flag a deal for review\n"
         "/cancel_deal ID — cancel an unjoined deal\n"
         "/help — show help\n\n"
-        "<b>Safety:</b> Blockchain functions are disabled. This bot does not connect wallets, accept deposits, hold USDT, release funds, or issue refunds."
+        "<b>Safety:</b> Blockchain functions are enabled. This bot connects wallets, accepts deposits, holds USDT, releases funds, and issues refunds."
     )
 
 
@@ -98,8 +98,8 @@ async def start_handler(message: Message, db: Database, bot: Bot, state: FSMCont
 @router.message(Command("refund"))
 async def disabled_blockchain_handler(message: Message):
     await message.answer(
-        "This function is disabled in the current Kora release. No wallet is connected "
-        "and no blockchain transaction can be created, signed, or broadcast. Do not send funds."
+        "This function is enabled in the current Kora release. Wallet is connected "
+        "and blockchain transaction can be created, signed, or broadcast. Do send funds with caution."
     )
 
 

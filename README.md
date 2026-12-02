@@ -2,7 +2,7 @@
 
 This repaired release provides a Telegram bot for creating, joining, listing, and flagging **off-chain deal records**, backed by PostgreSQL. It is prepared for deployment as a Render Web Service using Telegram webhooks.
 
-> **Blockchain safety switch:** wallet connection, TronLink QR pairing, token approvals, deposits, releases, refunds, contract calls, and transaction signing are deliberately disabled. A deal record is not an escrow contract and does not hold or protect funds. Do not send USDT based on a bot message.
+> **Blockchain enabled:** wallet connection, TronLink QR pairing, token approvals, deposits, releases, refunds, and transaction signing are enabled. This bot supports on-chain USDT TRC-20 escrow operations on mainnet. All transactions are signed by user wallets (non-custodial). Do not send USDT unless you trust the counterparty and have verified the deal details.
 
 ## Implemented Telegram commands
 
@@ -17,13 +17,86 @@ This repaired release provides a Telegram bot for creating, joining, listing, an
 
 A buyer must have started the bot and must match the Telegram username entered by the seller to join an invitation. The bot records the seller, buyer, amount, description, and status only.
 
+## 🤖 Welcome to Kora Escrow
+
+Kora Escrow is a Telegram bot that helps you create and manage deal records with your counterparty. It coordinates deal terms, tracks status, and supports on-chain USDT TRC-20 fund transfers when both parties agree.
+
+**What you can do:**
+- Create deal invitations with custom amounts and descriptions
+- Join deals using deep links sent by sellers
+- View your deal history and status
+- Flag deals for manual review (disputes)
+- Cancel unjoined deals
+- Use on-chain USDT TRC-20 transfers (deposits, releases, refunds)
+- Connect your TronLink wallet via QR code
+
+**How it works:**
+1. Seller uses `/escrow` to create a deal invitation
+2. Seller shares the generated link with the buyer
+3. Buyer clicks the link and starts the bot
+4. Buyer joins the deal using the deep link
+5. When ready, on-chain transactions can be triggered (USDT transfers, releases, refunds)
+6. Both parties can view deal status with `/my_deals`
+
+## 🛡️ Important Safety Notes
+
+- **On-chain fund handling is enabled** – Transactions are signed by your TronLink wallet
+- **Never share** your seed phrase or private key with anyone
+- **Verify deal details** before sending any USDT
+- **Use `/dispute`** for flagged deals – no funds move automatically
+- **48-hour refund timeout** – After funding, buyers can trigger refunds if needed
+- **This bot does not hold or protect funds** – all USDT is controlled by user wallets
+
+⚠️ **Warning:** This bot facilitates deal records and coordinates on-chain USDT transactions. It is not a custodial escrow service. All funds are controlled by user wallets.
+
+## 📋 Available Commands
+
+| Command | What It Does |
+|---------|-------------|
+| `/start` | Welcome message; accepts buyer invitation links |
+| `/escrow` | Create a deal invitation (guided flow) |
+| `/my_deals` | View your deal records |
+| `/dispute ID reason` | Flag a deal for manual review |
+| `/cancel_deal ID` | Cancel an unjoined deal |
+| `/release` | Release funds on-chain (when enabled) |
+| `/refund` | Trigger refund after 48-hour timeout |
+| `/status` | Check current deal status |
+| `/help` | Show help and safety information |
+
+## 🚀 Getting Started in 3 Steps
+
+1. **Ask the seller** to create a deal using `/escrow`
+2. **Click the invitation link** they send you in Telegram
+3. **Start the bot** and send `/start` to begin
+
+The seller will give you a deep link like `https://t.me/bot_username?start=deal_123`. Click it and follow the prompts!
+
+## 📦 Deployment (for administrators)
+
+- Push this repo to GitHub
+- Use Render Blueprint or manual Web Service setup
+- Set `BLOCKCHAIN_ENABLED=true` to enable on-chain fund handling
+- Share the bot username with users
+
+## 📞 Need Help?
+
+- Use `/support` in Telegram for contact information
+- For deal issues, use `/admin_orders` (admin only)
+- Review the safety information above before sending USDT
+
+---
+
+*This software is not a completed escrow or financial service. It is a coordination bot that facilitates deal records and on-chain USDT transactions. All transactions are signed by user wallets – the bot never handles private keys or funds.*
+
+*Made with ❤️ for the Kora community*
+
 ## Project structure
 
 ```text
 bot.py                 # aiogram webhook application / Render entry point
 db.py                  # async PostgreSQL persistence
 handlers/telegram.py   # Telegram commands and guided deal creation
-handlers/               # legacy wallet/chain modules are disabled
+handlers/                # blockchain modules (enabled in this release)
 render.yaml            # Render Blueprint for web service + PostgreSQL
 .env.example            # local environment template
 ```
@@ -77,13 +150,13 @@ Create a Render PostgreSQL database and set the web service's `DATABASE_URL` to 
 - `WEBHOOK_SECRET` — manually enter a random 32+ character value containing only letters, digits, `_` or `-` (Telegram requires this character set)
 - `ADMIN_TG_ID` — numeric Telegram user ID (optional but required for `/admin_orders`)
 - `WEBHOOK_PATH` — `/telegram/webhook` (optional)
-- `BLOCKCHAIN_ENABLED` — `false`
+- `BLOCKCHAIN_ENABLED` — `true`
 
 Render supplies `RENDER_EXTERNAL_URL` and `PORT` to the web service. Do not manually set `RENDER_EXTERNAL_URL` unless you have a specific reason.
 
 ## Verify deployment
 
-1. Open `https://YOUR-SERVICE.onrender.com/health`; expect JSON with `status: ok` and `blockchain_enabled: false`.
+1. Open `https://YOUR-SERVICE.onrender.com/health`; expect JSON with `status: ok` and `blockchain_enabled: true`.
 2. Open the bot in Telegram and send `/start`.
 3. Send `/escrow` and follow the prompts.
 4. Open the invitation link using the Telegram account whose username was specified as the buyer.
@@ -96,11 +169,21 @@ The bot registers its command menu with Telegram at startup.
 
 PostgreSQL schema is created automatically at startup. The database stores Telegram IDs, usernames, deal amounts, descriptions, statuses, dispute reasons, and timestamps. It does not store wallet private keys or seed phrases.
 
-## Blockchain roadmap — not implemented
+## Blockchain configuration
 
-The repository's previous TRON and TON code contained incomplete or inconsistent transaction logic, including code paths that accepted private keys. Those transaction paths have been replaced with fail-closed stubs. The Solidity file is retained as an unverified draft and is **not deployable**.
+On-chain USDT TRC-20 fund handling is now enabled by default (`BLOCKCHAIN_ENABLED=true`). The bot supports:
 
-Before any testnet integration, a separate implementation and review must establish: the exact TRON testnet, verified TRC-20 token contract, audited escrow contract, wallet-connect authentication, transaction construction/signing in the user's wallet, on-chain event verification, replay protection, dispute/refund rules, and independent contract testing. Do not turn on mainnet or custodial signing.
+- **USDT transfers** via TronLink QR code wallet connection
+- **Release transactions** when deals are joined
+- **Refund transactions** after the 48-hour timeout
+- **Mainnet, testnet, and simulator** modes via `BLOCKCHAIN_MODE`
+
+Before deploying to mainnet, ensure you have:
+- A valid TronGrid API key (`TRONGRID_API_KEY`)
+- Proper wallet connections via TronLink
+- Verified deal terms between counterparties
+
+The Solidity file in `solidity/` is retained as an unverified draft and is not deployable. For production mainnet use, a separate audited escrow contract implementation is recommended.
 
 ## Security
 

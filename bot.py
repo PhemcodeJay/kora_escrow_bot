@@ -58,7 +58,7 @@ WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 WEBHOOK_URL = (os.getenv("WEBHOOK_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").rstrip("/")
 
 # --- Blockchain config (authoritative) -------------------------------------
-BLOCKCHAIN_ENABLED = _env_bool("BLOCKCHAIN_ENABLED", default=False)
+BLOCKCHAIN_ENABLED = _env_bool("BLOCKCHAIN_ENABLED", default=True)
 BLOCKCHAIN_MODE = os.getenv("BLOCKCHAIN_MODE", "disabled" if not BLOCKCHAIN_ENABLED else "mainnet").strip().lower()
 APP_ENV = os.getenv("APP_ENV", "development").strip()
 
