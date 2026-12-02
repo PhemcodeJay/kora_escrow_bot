@@ -138,7 +138,6 @@ async def on_startup(bot: Bot) -> None:
             BotCommand(command="escrow", description="Create a deal invitation"),
             BotCommand(command="my_deals", description="View your deal records"),
             BotCommand(command="dispute", description="Flag a deal for review"),
-            BotCommand(command="admin_orders", description="Admin: view active deals"),
             BotCommand(command="cancel_deal", description="Cancel an unjoined deal"),
             BotCommand(command="cancel", description="Cancel the current action"),
             BotCommand(command="status", description="Check deal status"),
