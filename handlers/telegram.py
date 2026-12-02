@@ -109,7 +109,7 @@ async def help_handler(message: Message):
         "Use /escrow to create a deal invitation, /my_deals to see your deals, "
         "and /dispute ID reason to flag a deal for manual review.\n\n"
         "Available commands: /status, /support\n"
-        "Blockchain transactions are disabled in this build. Do not send funds to an address supplied by this bot."
+        "Blockchain transactions are enabled in this build. Carefully send funds to an address supplied by this bot."
     )
 
 
