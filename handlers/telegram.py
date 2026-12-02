@@ -4,7 +4,6 @@ Wallet connection, token approval, deposit, release, refund, or other
 blockchain operation is performed in this deployment.
 """
 from __future__ import annotations
-from .telegram import cmd_router, flow_router
 
 import os
 import re
