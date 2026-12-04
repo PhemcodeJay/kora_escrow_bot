@@ -254,6 +254,32 @@ async def cancel_deal_handler(message: Message, db: Database):
     )
 
 
+@cmd_router.message(Command("hold"))
+async def hold_handler(message: Message, db: Database):
+    """Handle /hold command - seller marks funds as held."""
+    user = message.from_user
+    if not user:
+        return
+
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Usage: /hold DEAL_ID\nSeller marks USDT as held for verification.")
+        return
+
+    deal_id = int(parts[1])
+    result = await db.hold_deal(deal_id, user.id)
+
+    messages = {
+        "not_found": "That escrow invitation was not found.",
+        "forbidden": "Only the seller can hold funds for this deal.",
+        "not_holdable": "This deal cannot be held in its current status.",
+        "already_held": "Funds are already held for this deal.",
+        "held": "Funds have been marked as held. Status is now AWAITING_VERIFICATION. "
+                "The buyer must verify or proceed with release/refund.",
+    }
+    await message.answer(messages.get(result, "Unable to hold this deal."))
+
+
 @cmd_router.message(Command("admin_orders"))
 async def admin_orders_handler(message: Message, db: Database):
     user = message.from_user

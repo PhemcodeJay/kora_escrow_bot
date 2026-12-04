@@ -122,6 +122,9 @@ CREATE TABLE IF NOT EXISTS notification_records (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS accepted_at TIMESTAMPTZ;
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS held_at TIMESTAMPTZ;
+
 CREATE INDEX IF NOT EXISTS deals_seller_created_idx ON deals(seller_tg_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS deals_buyer_created_idx ON deals(buyer_tg_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS deals_status_created_idx ON deals(status, created_at DESC);
@@ -257,6 +260,89 @@ class Database:
                 deal_id, tg_id,
             )
             return "cancelled" if result.endswith("1") else "not_allowed"
+
+    async def accept_deal(self, deal_id: int, tg_id: int) -> str:
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    "SELECT * FROM deals WHERE id=$1 FOR UPDATE", deal_id
+                )
+                if not row:
+                    return "not_found"
+                if row["buyer_tg_id"] != tg_id:
+                    return "forbidden"
+                if row["status"] != "JOINED":
+                    return "not_acceptible"
+                if row.get("accepted_at") is not None:
+                    return "already_accepted"
+                await conn.execute(
+                    """UPDATE deals SET accepted_at=NOW(), updated_at=NOW()
+                       WHERE id=$1""",
+                    deal_id,
+                )
+                await conn.execute(
+                    """INSERT INTO deal_status_history
+                       (deal_id, from_status, to_status, actor_tg_id, reason)
+                       VALUES ($1, 'JOINED', 'JOINED', $2, 'Buyer accepted escrow terms')""",
+                    deal_id, tg_id,
+                )
+                return "accepted"
+
+    async def hold_deal(self, deal_id: int, tg_id: int) -> str:
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    "SELECT * FROM deals WHERE id=$1 FOR UPDATE", deal_id
+                )
+                if not row:
+                    return "not_found"
+                if row["seller_tg_id"] != tg_id:
+                    return "forbidden"
+                if row["status"] != "JOINED":
+                    return "not_holdable"
+                if row.get("held_at") is not None:
+                    return "already_held"
+                await conn.execute(
+                    """UPDATE deals SET status='AWAITING_VERIFICATION',
+                       held_at=NOW(), updated_at=NOW() WHERE id=$1""",
+                    deal_id,
+                )
+                await conn.execute(
+                    """INSERT INTO deal_status_history
+                       (deal_id, from_status, to_status, actor_tg_id, reason)
+                       VALUES ($1, 'JOINED', 'AWAITING_VERIFICATION', $2,
+                               'Seller marked funds as held')""",
+                    deal_id, tg_id,
+                )
+                return "held"
+
+    async def release_deal(self, deal_id: int, tg_id: int) -> str:
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    "SELECT * FROM deals WHERE id=$1 FOR UPDATE", deal_id
+                )
+                if not row:
+                    return "not_found"
+                if tg_id not in (row["seller_tg_id"], row["buyer_tg_id"]):
+                    return "forbidden"
+                if row["status"] not in ("JOINED", "AWAITING_VERIFICATION"):
+                    return "not_releasable"
+                if row["status"] == "COMPLETED":
+                    return "already_released"
+                await conn.execute(
+                    """UPDATE deals SET status='COMPLETED', completed_at=NOW(),
+                       updated_at=NOW() WHERE id=$1""",
+                    deal_id,
+                )
+                await conn.execute(
+                    """INSERT INTO deal_status_history
+                       (deal_id, from_status, to_status, actor_tg_id, reason)
+                       VALUES ($1, $2, 'COMPLETED', $3,
+                               'Participant authorized escrow release')""",
+                    deal_id, row["status"], tg_id,
+                )
+                return "released"
 
     async def record_deal_status_change(self, deal_id: int, from_status: str, to_status: str, actor_tg_id: int, reason: str | None = None) -> None:
         async with self.pool.acquire() as conn:

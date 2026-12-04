@@ -1,4 +1,3 @@
-# config.py
 import os
 
 def env_bool(name, default=False):
