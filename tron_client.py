@@ -12,8 +12,8 @@ USDT_DECIMALS = 6
 DEFAULT_FEE_LIMIT = 10_000_000
 
 # TRC-20 USDT contract address for Tron mainnet
-# Correct Tron USDT contract: TAUcf5194etRMLMumVJboVXky4jf9Kw4sA
-USDT_CONTRACT_ADDRESS = "TAUcf5194etRMLMumVJboVXky4jf9Kw4sA"
+# Official Tron USDT contract (Tether Ltd.): TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t
+USDT_CONTRACT_ADDRESS = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 
 class TronClient:
     """Tron blockchain client for USDT TRC-20 escrow operations.

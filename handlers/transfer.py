@@ -21,8 +21,9 @@ from config import BLOCKCHAIN_ENABLED, BLOCKCHAIN_MODE
 logger = logging.getLogger("kora.transfer")
 
 # TRC-20 USDT contract addresses per network.
+# Official Tron USDT contract (Tether Ltd.): TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t
 USDT_CONTRACT = {
-    "mainnet": "TAUcf5194etRMLMumVJboVXky4jf9Kw4sA",   # real mainnet USDT
+    "mainnet": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",   # mainnet USDT
     "nile":    "TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj",   # Nile testnet USDT
     "shasta":  "TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs",   # Shasta testnet USDT
 }

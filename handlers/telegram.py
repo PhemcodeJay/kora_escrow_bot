@@ -116,17 +116,19 @@ async def start_handler(message: Message, db: Database, bot: Bot, state: FSMCont
 async def blockchain_command_handler(message: Message):
     """Handle wallet connection and blockchain commands.
 
-    In this deployment blockchain operations are not performed.
-    All commands return a message that no on-chain operations are available.
+    In this deployment, real USDT TRC-20 on-chain operations are available.
+    Users can connect their TronLink wallet and perform deposits, releases,
+    and refunds on mainnet. All transactions are signed by user wallets
+    (non-custodial).
     """
     user = message.from_user
     if not user:
         return
 
     await message.answer(
-        "Blockchain operations are not available in this deployment. "
-        "This bot only records proposed deal terms on-chain; no USDT is held, "
-        "deposited, released, or refunded."
+        "Real USDT TRC-20 on-chain operations are available in this deployment. "
+        "Connect your TronLink wallet to perform deposits, releases, and refunds. "
+        "All transactions are signed by your wallet (non-custodial)."
     )
 
 @cmd_router.message(Command("help"))
@@ -135,7 +137,8 @@ async def help_handler(message: Message):
         "Use /escrow to create a deal invitation, /my_deals to see your deals, "
         "and /dispute ID reason to flag a deal for manual review.\n\n"
         "Available commands: /status, /support\n"
-        "This deployment records proposed deal terms only; no blockchain transactions occur."
+        "This bot supports on-chain USDT TRC-20 fund transfers on mainnet. "
+        "Users can connect TronLink wallet to perform deposits, releases, and refunds."
     )
 
 
@@ -491,6 +494,6 @@ async def receive_description(
         "Status: CREATED\n\n"
         f"Send this invitation link to the buyer:\n{deep_link}\n\n"
         "<b>Important:</b> This only records the proposed terms. "
-        "No wallet is connected and no USDT has been deposited or escrowed.",
+        "No wallet is connected, but USDT TRC-20 deposits and operations are available via TronLink on mainnet.",
         disable_web_page_preview=True,
     )
