@@ -142,6 +142,7 @@ async def on_startup(bot: Bot) -> None:
             BotCommand(command="cancel", description="Cancel the current action"),
             BotCommand(command="status", description="Check deal status"),
             BotCommand(command="support", description="Contact support"),
+            BotCommand(command="hold", description="Seller marks funds as held for verification"),
         ]
     )
     # FIX: use drop_pending_updates=False on set_webhook (correct), but log

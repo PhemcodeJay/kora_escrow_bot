@@ -280,6 +280,106 @@ async def hold_handler(message: Message, db: Database):
     await message.answer(messages.get(result, "Unable to hold this deal."))
 
 
+@cmd_router.message(Command("admin_hold"))
+async def admin_hold_handler(message: Message, db: Database):
+    """Handle /admin_hold command - admin marks funds as held for any deal."""
+    user = message.from_user
+    if not user:
+        return
+
+    admin_id = _admin_id()
+    if not admin_id or user.id != admin_id:
+        await message.answer("You are not authorized to use this command. Only the admin can hold funds.")
+        return
+
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Usage: /admin_hold DEAL_ID\nAdmin marks USDT as held for verification.")
+        return
+
+    deal_id = int(parts[1])
+    result = await db.hold_deal(deal_id, user.id)
+
+    # Admin override: regardless of who can hold, just set it
+    if result == "held":
+        # Record admin action
+        await db.record_admin_action(
+            admin_tg_id=user.id,
+            action="admin_hold",
+            target_type="deal",
+            target_id=deal_id,
+            details=f"Admin marked deal {deal_id} as AWAITING_VERIFICATION"
+        )
+
+    messages = {
+        "not_found": "That escrow invitation was not found.",
+        "held": f"Admin has marked deal {deal_id} as held. Status is now AWAITING_VERIFICATION.",
+    }
+    await message.answer(messages.get(result, "Unable to hold this deal."))
+
+
+@cmd_router.message(Command("release"))
+async def release_handler(message: Message, db: Database):
+    """Handle /release command - seller or buyer releases funds."""
+    user = message.from_user
+    if not user:
+        return
+
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Usage: /release DEAL_ID\nSeller or buyer releases USDT on-chain.")
+        return
+
+    deal_id = int(parts[1])
+    result = await db.release_deal(deal_id, user.id)
+
+    messages = {
+        "not_found": "That escrow invitation was not found.",
+        "forbidden": "Only the seller or buyer can release this deal.",
+        "not_releasable": "This deal cannot be released in its current status.",
+        "already_released": "This deal has already been released.",
+        "released": "Funds have been released on-chain. Deal status is now COMPLETED.",
+    }
+    await message.answer(messages.get(result, "Unable to release this deal."))
+
+
+@cmd_router.message(Command("admin_release"))
+async def admin_release_handler(message: Message, db: Database):
+    """Handle /admin_release command - admin releases any deal on-chain."""
+    user = message.from_user
+    if not user:
+        return
+
+    admin_id = _admin_id()
+    if not admin_id or user.id != admin_id:
+        await message.answer("You are not authorized to use this command. Only the admin can release funds.")
+        return
+
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Usage: /admin_release DEAL_ID\nAdmin releases USDT on-chain for this deal.")
+        return
+
+    deal_id = int(parts[1])
+    result = await db.release_deal(deal_id, user.id)
+
+    # Admin override - record the action
+    if result == "released":
+        await db.record_admin_action(
+            admin_tg_id=user.id,
+            action="admin_release",
+            target_type="deal",
+            target_id=deal_id,
+            details=f"Admin released deal {deal_id} to COMPLETED status"
+        )
+
+    messages = {
+        "not_found": "That escrow invitation was not found.",
+        "released": f"Admin has released deal {deal_id} on-chain. Deal status is now COMPLETED.",
+    }
+    await message.answer(messages.get(result, "Unable to release this deal."))
+
+
 @cmd_router.message(Command("admin_orders"))
 async def admin_orders_handler(message: Message, db: Database):
     user = message.from_user
