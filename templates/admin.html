@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Dispute review · Kora Escrow{% endblock %}
+{% block content %}
+<div class="mb-4">
+  <a class="small text-decoration-none" href="{{ url_for('index') }}">← Dashboard</a>
+  <h1 class="h2 mt-2 mb-1">Dispute review</h1>
+  <p class="text-secondary mb-0">Review coordination records and record an administrative outcome.</p>
+</div>
+{% if disputes %}
+<div class="vstack gap-3">
+  {% for dispute in disputes %}
+  <section class="card shadow-sm">
+    <div class="card-body p-4">
+      <div class="d-flex justify-content-between gap-3">
+        <div><h2 class="h5">Deal #{{ dispute.deal_id }}</h2><p class="text-secondary">{{ dispute.created_at.strftime('%Y-%m-%d %H:%M UTC') }}</p></div>
+        <span class="badge text-bg-warning align-self-start">OPEN</span>
+      </div>
+      <p>{{ dispute.reason }}</p>
+      <dl class="row small">
+        <dt class="col-sm-3">Seller</dt><dd class="col-sm-9 text-break">{{ dispute.seller_email }}</dd>
+        <dt class="col-sm-3">Buyer</dt><dd class="col-sm-9 text-break">{{ dispute.buyer_email }}</dd>
+        <dt class="col-sm-3">Amount</dt><dd class="col-sm-9">{{ dispute.amount_usdt|usdt }} USDT</dd>
+      </dl>
+      <form method="post" action="{{ url_for('resolve_dispute', deal_id=dispute.deal_id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label class="form-label" for="resolution-{{ dispute.deal_id }}">Administrative note</label>
+        <textarea class="form-control mb-3" id="resolution-{{ dispute.deal_id }}" name="resolution" maxlength="2000" rows="3" required></textarea>
+        <button class="btn btn-primary" type="submit">Record resolution</button>
+        <span class="small text-secondary ms-2">Does not move funds.</span>
+      </form>
+    </div>
+  </section>
+  {% endfor %}
+</div>
+{% else %}
+<div class="card"><div class="card-body p-5 text-center text-secondary">No open disputes.</div></div>
+{% endif %}
+{% endblock %}

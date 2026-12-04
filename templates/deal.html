@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}Deal #{{ deal.id }} · Kora Escrow{% endblock %}
+{% block content %}
+<div class="mb-4">
+  <a class="small text-decoration-none" href="{{ url_for('index') }}">← Dashboard</a>
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mt-2">
+    <div>
+      <h1 class="h2 mb-1">Deal #{{ deal.id }}</h1>
+      <p class="text-secondary mb-0">{{ deal.created_at.strftime('%B %d, %Y') }} · {{ deal.amount_usdt|usdt }} USDT</p>
+    </div>
+    <span class="badge text-bg-light border fs-6">{{ deal.status }}</span>
+  </div>
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-7">
+    <section class="card shadow-sm mb-4">
+      <div class="card-body p-4">
+        <h2 class="h5">Deal terms</h2>
+        <p class="text-break">{{ deal.description }}</p>
+        <dl class="row mb-0">
+          <dt class="col-sm-4">Seller</dt><dd class="col-sm-8 text-break">{{ deal.seller_email }}</dd>
+          <dt class="col-sm-4">Buyer</dt><dd class="col-sm-8 text-break">{{ deal.buyer_account_email or deal.buyer_email or 'Not yet accepted' }}{% if not deal.buyer_account_email and deal.buyer_email %} <span class="small text-secondary">(contact reference only)</span>{% endif %}</dd>
+          <dt class="col-sm-4">Status</dt><dd class="col-sm-8">{{ deal.status }}</dd>
+        </dl>
+        {% if invite_url %}
+        <div class="alert alert-info mt-4 mb-0">
+          <label class="form-label fw-semibold" for="invite-link">One-time invitation link</label>
+          <div class="input-group">
+            <input class="form-control" id="invite-link" type="text" value="{{ invite_url }}" readonly>
+            <button class="btn btn-outline-primary" type="button" data-copy-invite>Copy</button>
+          </div>
+          <div class="form-text">Share privately with the intended counterparty. It grants access to accept these terms and can only be used once.</div>
+        </div>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="card shadow-sm">
+      <div class="card-body p-4">
+        <h2 class="h5 mb-3">Milestones</h2>
+        <div class="vstack gap-3">
+          {% for milestone in milestones %}
+          <article class="milestone-card p-3 rounded border">
+            <div class="d-flex justify-content-between gap-3">
+              <div>
+                <span class="small text-secondary">Milestone {{ milestone.position }}</span>
+                <h3 class="h6 mt-1 mb-1">{{ milestone.title }}</h3>
+              </div>
+              <div class="text-end text-nowrap">
+                <div class="fw-semibold">{{ milestone.amount_usdt|usdt }} USDT</div>
+                <span class="small text-secondary">{{ milestone.status }}</span>
+              </div>
+            </div>
+            {% if is_seller and deal.status == 'ACTIVE' and milestone.status == 'PENDING' %}
+            <form class="mt-3" method="post" action="{{ url_for('submit_milestone', deal_id=deal.id, milestone_id=milestone.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-sm btn-outline-primary" type="submit">Submit work for review</button>
+            </form>
+            {% elif is_buyer and deal.status == 'ACTIVE' and milestone.status == 'SUBMITTED' %}
+            <form class="mt-3" method="post" action="{{ url_for('accept_milestone', deal_id=deal.id, milestone_id=milestone.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-sm btn-primary" type="submit">Accept milestone</button>
+            </form>
+            {% endif %}
+          </article>
+          {% endfor %}
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <aside class="col-lg-5">
+    {% if (is_seller or is_buyer) and deal.status in ('INVITED', 'ACTIVE') %}
+    <section class="card shadow-sm">
+      <div class="card-body p-4">
+        <h2 class="h5">Open a dispute</h2>
+        <p class="small text-secondary">An administrator can review the record. Dispute resolution here cannot release or refund funds.</p>
+        <form method="post" action="{{ url_for('open_dispute', deal_id=deal.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label class="form-label" for="reason">Reason</label>
+          <textarea class="form-control mb-3" id="reason" name="reason" maxlength="1000" rows="4" required></textarea>
+          <button class="btn btn-outline-danger" type="submit">Open dispute</button>
+        </form>
+      </div>
+    </section>
+    {% endif %}
+    <div class="small text-secondary mt-3">
+      Milestone submission and acceptance are recorded workflow events only. No blockchain verification or settlement is performed.
+    </div>
+  </aside>
+</div>
+{% endblock %}

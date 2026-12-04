@@ -1,7 +1,4 @@
-"""PostgreSQL persistence for Kora Escrow's Telegram coordination layer.
-
-Blockchain transactions are performed by this module.
-"""
+"""PostgreSQL persistence for the Kora dashboard and Telegram coordination layer."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -122,6 +119,65 @@ CREATE TABLE IF NOT EXISTS notification_records (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS web_users (
+    id BIGSERIAL PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'customer' CHECK (role IN ('customer', 'admin')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS web_deals (
+    id BIGSERIAL PRIMARY KEY,
+    seller_id BIGINT NOT NULL REFERENCES web_users(id),
+    buyer_id BIGINT REFERENCES web_users(id),
+    buyer_email TEXT NOT NULL DEFAULT '',
+    invite_token_hash TEXT,
+    amount_usdt NUMERIC(20, 6) NOT NULL CHECK (amount_usdt > 0),
+    description TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'INVITED'
+        CHECK (status IN ('INVITED', 'ACTIVE', 'DISPUTED', 'RESOLVED', 'COMPLETED', 'CANCELLED')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE web_deals ADD COLUMN IF NOT EXISTS buyer_id BIGINT REFERENCES web_users(id);
+ALTER TABLE web_deals ADD COLUMN IF NOT EXISTS invite_token_hash TEXT;
+
+CREATE TABLE IF NOT EXISTS web_milestones (
+    id BIGSERIAL PRIMARY KEY,
+    deal_id BIGINT NOT NULL REFERENCES web_deals(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK (position > 0),
+    title TEXT NOT NULL,
+    amount_usdt NUMERIC(20, 6) NOT NULL CHECK (amount_usdt > 0),
+    status TEXT NOT NULL DEFAULT 'PENDING'
+        CHECK (status IN ('PENDING', 'SUBMITTED', 'ACCEPTED')),
+    submitted_at TIMESTAMPTZ,
+    accepted_at TIMESTAMPTZ,
+    UNIQUE (deal_id, position)
+);
+
+CREATE TABLE IF NOT EXISTS web_disputes (
+    id BIGSERIAL PRIMARY KEY,
+    deal_id BIGINT NOT NULL REFERENCES web_deals(id) ON DELETE CASCADE,
+    opened_by BIGINT NOT NULL REFERENCES web_users(id),
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'RESOLVED')),
+    resolution TEXT,
+    resolved_by BIGINT REFERENCES web_users(id),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    resolved_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS web_audit_events (
+    id BIGSERIAL PRIMARY KEY,
+    actor_id BIGINT REFERENCES web_users(id),
+    deal_id BIGINT REFERENCES web_deals(id),
+    action TEXT NOT NULL,
+    details JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 ALTER TABLE deals ADD COLUMN IF NOT EXISTS accepted_at TIMESTAMPTZ;
 ALTER TABLE deals ADD COLUMN IF NOT EXISTS held_at TIMESTAMPTZ;
 
@@ -133,6 +189,12 @@ CREATE INDEX IF NOT EXISTS deal_participants_deal_idx ON deal_participants(deal_
 CREATE INDEX IF NOT EXISTS dispute_messages_dispute_idx ON dispute_messages(dispute_id);
 CREATE INDEX IF NOT EXISTS audit_logs_created_idx ON audit_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idempotency_user_req_idx ON idempotency_records(user_tg_id, request_id);
+CREATE INDEX IF NOT EXISTS web_deals_seller_created_idx ON web_deals(seller_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS web_deals_buyer_created_idx ON web_deals(buyer_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS web_deals_status_created_idx ON web_deals(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS web_milestones_deal_position_idx ON web_milestones(deal_id, position);
+CREATE INDEX IF NOT EXISTS web_disputes_status_created_idx ON web_disputes(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS web_audit_events_deal_created_idx ON web_audit_events(deal_id, created_at);
 """
 
 
@@ -429,3 +491,303 @@ class Database:
                 tg_id, limit,
             )
             return [dict(row) for row in rows]
+
+    async def create_web_user(self, email: str, password_hash: str, role: str) -> dict[str, Any] | None:
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """INSERT INTO web_users (email, password_hash, role)
+                   VALUES ($1, $2, $3)
+                   ON CONFLICT (email) DO NOTHING
+                   RETURNING id, email, role, created_at""",
+                email, password_hash, role,
+            )
+            return dict(row) if row else None
+
+    async def get_web_user_by_email(self, email: str) -> dict[str, Any] | None:
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT id, email, password_hash, role FROM web_users WHERE email=$1",
+                email,
+            )
+            return dict(row) if row else None
+
+    async def get_web_user(self, user_id: int) -> dict[str, Any] | None:
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT id, email, role FROM web_users WHERE id=$1", user_id
+            )
+            return dict(row) if row else None
+
+    async def create_web_deal(
+        self,
+        seller_id: int,
+        buyer_email: str,
+        amount_usdt: Decimal,
+        description: str,
+        milestones: list[tuple[str, Decimal]],
+        invite_token_hash: str,
+    ) -> int:
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                deal = await conn.fetchrow(
+                    """INSERT INTO web_deals
+                       (seller_id, buyer_email, amount_usdt, description, invite_token_hash)
+                       VALUES ($1, $2, $3, $4, $5) RETURNING id""",
+                    seller_id, buyer_email, amount_usdt, description, invite_token_hash,
+                )
+                deal_id = int(deal["id"])
+                await conn.executemany(
+                    """INSERT INTO web_milestones (deal_id, position, title, amount_usdt)
+                       VALUES ($1, $2, $3, $4)""",
+                    [
+                        (deal_id, position, title, amount)
+                        for position, (title, amount) in enumerate(milestones, start=1)
+                    ],
+                )
+                await conn.execute(
+                    """INSERT INTO web_audit_events (actor_id, deal_id, action, details)
+                       VALUES ($1, $2, 'deal_created', $3::jsonb)""",
+                    seller_id, deal_id,
+                    json.dumps({"buyer_email": buyer_email, "amount_usdt": str(amount_usdt)}),
+                )
+                return deal_id
+
+    async def list_web_deals(
+        self, user_id: int, is_admin: bool, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """SELECT d.*, u.email AS seller_email
+                   FROM web_deals d JOIN web_users u ON u.id=d.seller_id
+                   WHERE $2 OR d.seller_id=$1 OR d.buyer_id=$1
+                   ORDER BY d.created_at DESC LIMIT $3""",
+                user_id, is_admin, limit,
+            )
+            return [dict(row) for row in rows]
+
+    async def get_web_deal(
+        self, deal_id: int, user_id: int, is_admin: bool
+    ) -> dict[str, Any] | None:
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """SELECT d.*, u.email AS seller_email, b.email AS buyer_account_email
+                   FROM web_deals d JOIN web_users u ON u.id=d.seller_id
+                   LEFT JOIN web_users b ON b.id=d.buyer_id
+                   WHERE d.id=$1 AND ($3 OR d.seller_id=$2 OR d.buyer_id=$2)""",
+                deal_id, user_id, is_admin,
+            )
+            return dict(row) if row else None
+
+    async def get_web_deal_by_invite(
+        self, deal_id: int, invite_token_hash: str
+    ) -> dict[str, Any] | None:
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """SELECT d.*, u.email AS seller_email
+                   FROM web_deals d JOIN web_users u ON u.id=d.seller_id
+                   WHERE d.id=$1 AND d.status='INVITED' AND d.invite_token_hash=$2""",
+                deal_id, invite_token_hash,
+            )
+            return dict(row) if row else None
+
+    async def list_web_milestones(self, deal_id: int) -> list[dict[str, Any]]:
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """SELECT id, position, title, amount_usdt, status, submitted_at, accepted_at
+                   FROM web_milestones WHERE deal_id=$1 ORDER BY position""",
+                deal_id,
+            )
+            return [dict(row) for row in rows]
+
+    async def accept_web_deal(
+        self, deal_id: int, user_id: int, invite_token_hash: str
+    ) -> str:
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                deal = await conn.fetchrow(
+                    "SELECT * FROM web_deals WHERE id=$1 FOR UPDATE", deal_id
+                )
+                if not deal:
+                    return "not_found"
+                if deal["status"] != "INVITED":
+                    return "not_open"
+                if deal["seller_id"] == user_id:
+                    return "seller_cannot_accept"
+                if deal["invite_token_hash"] != invite_token_hash:
+                    return "forbidden"
+                await conn.execute(
+                    """UPDATE web_deals SET buyer_id=$2, invite_token_hash=NULL,
+                       status='ACTIVE', updated_at=NOW() WHERE id=$1""",
+                    deal_id, user_id,
+                )
+                await conn.execute(
+                    """INSERT INTO web_audit_events (actor_id, deal_id, action)
+                       VALUES ($1, $2, 'deal_accepted')""",
+                    user_id, deal_id,
+                )
+                return "accepted"
+
+    async def submit_web_milestone(
+        self, deal_id: int, milestone_id: int, user_id: int
+    ) -> str:
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                deal = await conn.fetchrow(
+                    "SELECT * FROM web_deals WHERE id=$1 FOR UPDATE", deal_id
+                )
+                if not deal:
+                    return "not_found"
+                if deal["seller_id"] != user_id:
+                    return "forbidden"
+                if deal["status"] != "ACTIVE":
+                    return "not_active"
+                milestone = await conn.fetchrow(
+                    "SELECT * FROM web_milestones WHERE id=$1 AND deal_id=$2 FOR UPDATE",
+                    milestone_id, deal_id,
+                )
+                if not milestone:
+                    return "not_found"
+                if milestone["status"] != "PENDING":
+                    return "not_pending"
+                earlier = await conn.fetchval(
+                    """SELECT EXISTS (
+                           SELECT 1 FROM web_milestones
+                           WHERE deal_id=$1 AND position<$2 AND status<>'ACCEPTED'
+                       )""",
+                    deal_id, milestone["position"],
+                )
+                if earlier:
+                    return "out_of_order"
+                await conn.execute(
+                    """UPDATE web_milestones SET status='SUBMITTED', submitted_at=NOW()
+                       WHERE id=$1""",
+                    milestone_id,
+                )
+                await conn.execute(
+                    """INSERT INTO web_audit_events (actor_id, deal_id, action, details)
+                       VALUES ($1, $2, 'milestone_submitted', $3::jsonb)""",
+                    user_id, deal_id, json.dumps({"milestone_id": milestone_id}),
+                )
+                return "submitted"
+
+    async def accept_web_milestone(
+        self, deal_id: int, milestone_id: int, user_id: int
+    ) -> str:
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                deal = await conn.fetchrow(
+                    "SELECT * FROM web_deals WHERE id=$1 FOR UPDATE", deal_id
+                )
+                if not deal:
+                    return "not_found"
+                if deal["buyer_id"] != user_id:
+                    return "forbidden"
+                if deal["status"] != "ACTIVE":
+                    return "not_active"
+                milestone = await conn.fetchrow(
+                    "SELECT * FROM web_milestones WHERE id=$1 AND deal_id=$2 FOR UPDATE",
+                    milestone_id, deal_id,
+                )
+                if not milestone:
+                    return "not_found"
+                if milestone["status"] != "SUBMITTED":
+                    return "not_submitted"
+                await conn.execute(
+                    """UPDATE web_milestones SET status='ACCEPTED', accepted_at=NOW()
+                       WHERE id=$1""",
+                    milestone_id,
+                )
+                remaining = await conn.fetchval(
+                    "SELECT EXISTS (SELECT 1 FROM web_milestones WHERE deal_id=$1 AND status<>'ACCEPTED')",
+                    deal_id,
+                )
+                if not remaining:
+                    await conn.execute(
+                        "UPDATE web_deals SET status='COMPLETED', updated_at=NOW() WHERE id=$1",
+                        deal_id,
+                    )
+                await conn.execute(
+                    """INSERT INTO web_audit_events (actor_id, deal_id, action, details)
+                       VALUES ($1, $2, 'milestone_accepted', $3::jsonb)""",
+                    user_id, deal_id, json.dumps({"milestone_id": milestone_id}),
+                )
+                return "accepted"
+
+    async def open_web_dispute(self, deal_id: int, user_id: int, reason: str) -> str:
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                deal = await conn.fetchrow(
+                    "SELECT * FROM web_deals WHERE id=$1 FOR UPDATE", deal_id
+                )
+                if not deal:
+                    return "not_found"
+                if user_id not in (deal["seller_id"], deal["buyer_id"]):
+                    return "forbidden"
+                if deal["status"] not in ("INVITED", "ACTIVE"):
+                    return "not_disputable"
+                await conn.execute(
+                    """INSERT INTO web_disputes (deal_id, opened_by, reason)
+                       VALUES ($1, $2, $3)""",
+                    deal_id, user_id, reason,
+                )
+                await conn.execute(
+                    "UPDATE web_deals SET status='DISPUTED', updated_at=NOW() WHERE id=$1",
+                    deal_id,
+                )
+                await conn.execute(
+                    """INSERT INTO web_audit_events (actor_id, deal_id, action)
+                       VALUES ($1, $2, 'dispute_opened')""",
+                    user_id, deal_id,
+                )
+                return "disputed"
+
+    async def list_open_web_disputes(self) -> list[dict[str, Any]]:
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """SELECT d.id AS deal_id, d.amount_usdt, d.description,
+                          COALESCE(b.email, d.buyer_email) AS buyer_email,
+                          s.email AS seller_email,
+                          x.reason, x.created_at
+                   FROM web_disputes x
+                   JOIN web_deals d ON d.id=x.deal_id
+                   JOIN web_users s ON s.id=d.seller_id
+                   LEFT JOIN web_users b ON b.id=d.buyer_id
+                   WHERE x.status='OPEN' ORDER BY x.created_at"""
+            )
+            return [dict(row) for row in rows]
+
+    async def resolve_web_dispute(
+        self, deal_id: int, admin_id: int, resolution: str
+    ) -> str:
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                deal = await conn.fetchrow(
+                    "SELECT * FROM web_deals WHERE id=$1 FOR UPDATE", deal_id
+                )
+                if not deal or deal["status"] != "DISPUTED":
+                    return "not_open"
+                dispute = await conn.fetchrow(
+                    """SELECT id FROM web_disputes
+                       WHERE deal_id=$1 AND status='OPEN'
+                       ORDER BY created_at DESC LIMIT 1 FOR UPDATE""",
+                    deal_id,
+                )
+                if not dispute:
+                    return "not_open"
+                await conn.execute(
+                    """UPDATE web_disputes
+                       SET status='RESOLVED', resolution=$2, resolved_by=$3,
+                           resolved_at=NOW()
+                       WHERE id=$1""",
+                    dispute["id"], resolution, admin_id,
+                )
+                await conn.execute(
+                    "UPDATE web_deals SET status='RESOLVED', updated_at=NOW() WHERE id=$1",
+                    deal_id,
+                )
+                await conn.execute(
+                    """INSERT INTO web_audit_events (actor_id, deal_id, action)
+                       VALUES ($1, $2, 'dispute_resolved')""",
+                    admin_id, deal_id,
+                )
+                return "resolved"

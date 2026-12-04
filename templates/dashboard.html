@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · Kora Escrow{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+  <div>
+    <h1 class="h2 mb-1">Deal dashboard</h1>
+    <p class="text-secondary mb-0">Manage invitations, milestones, and dispute records.</p>
+  </div>
+  <button class="btn btn-primary" type="button" data-bs-toggle="collapse" data-bs-target="#createDeal" aria-expanded="false" aria-controls="createDeal">
+    Create a deal
+  </button>
+</div>
+
+<section class="collapse mb-4" id="createDeal">
+  <div class="card shadow-sm">
+    <div class="card-body p-4">
+      <h2 class="h5 mb-3">New deal invitation</h2>
+      <form method="post" action="{{ url_for('create_deal') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label class="form-label" for="buyer_email">Buyer email</label>
+            <input class="form-control" id="buyer_email" name="buyer_email" type="email" maxlength="254">
+            <div class="form-text">Optional contact reference only; no email is sent or verified.</div>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label" for="amount_usdt">Total amount (USDT)</label>
+            <input class="form-control" id="amount_usdt" name="amount_usdt" type="number" min="0.000001" step="0.000001" required>
+          </div>
+          <div class="col-12">
+            <label class="form-label" for="description">Deal description</label>
+            <textarea class="form-control" id="description" name="description" maxlength="2000" rows="3" required></textarea>
+          </div>
+          <div class="col-12">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <label class="form-label mb-0">Milestones (amounts must total the deal amount)</label>
+              <button class="btn btn-sm btn-outline-primary" type="button" data-add-milestone>Add milestone</button>
+            </div>
+            <div class="vstack gap-2" data-milestones>
+              <div class="row g-2 milestone-row">
+                <div class="col"><input class="form-control" name="milestone_title" maxlength="120" placeholder="Milestone description" required></div>
+                <div class="col-auto"><input class="form-control milestone-amount" name="milestone_amount" type="number" min="0.000001" step="0.000001" placeholder="USDT" required></div>
+                <div class="col-auto"><button class="btn btn-outline-danger" type="button" data-remove-milestone aria-label="Remove milestone" disabled>Remove</button></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-3 mt-4">
+          <button class="btn btn-primary" type="submit">Create invitation</button>
+          <span class="text-secondary small">Creating an invitation does not create an on-chain escrow.</span>
+        </div>
+      </form>
+    </div>
+  </div>
+</section>
+
+<section class="card shadow-sm">
+  <div class="card-body p-0">
+    <div class="p-3 p-md-4 border-bottom">
+      <h2 class="h5 mb-0">{% if g.user.role == 'admin' %}All deal records{% else %}Your deal records{% endif %}</h2>
+    </div>
+    {% if deals %}
+    <div class="table-responsive">
+      <table class="table align-middle mb-0">
+        <thead><tr><th>Deal</th><th>Counterparty</th><th>Amount</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          {% for deal in deals %}
+          <tr>
+            <td><span class="fw-semibold">#{{ deal.id }}</span><div class="small text-secondary">{{ deal.created_at.strftime('%Y-%m-%d') }}</div></td>
+            <td class="text-break">{% if deal.seller_id == g.user.id %}{{ deal.buyer_email or 'Invited counterparty' }}{% else %}{{ deal.seller_email }}{% endif %}</td>
+            <td class="text-nowrap">{{ deal.amount_usdt|usdt }} USDT</td>
+            <td><span class="badge text-bg-light border">{{ deal.status }}</span></td>
+            <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="{{ url_for('deal_detail', deal_id=deal.id) }}">View</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty-state text-center p-5">
+      <h3 class="h6">No deal records yet</h3>
+      <p class="text-secondary mb-0">Create an invitation to start coordinating terms with a counterparty.</p>
+    </div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

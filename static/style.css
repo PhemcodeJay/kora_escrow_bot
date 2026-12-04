@@ -1,0 +1,39 @@
+:root {
+  color-scheme: light;
+  --kora-ink: #17283e;
+  --kora-blue: #3158d5;
+}
+
+body {
+  min-height: 100vh;
+  background: #f5f7fb;
+  color: var(--kora-ink);
+}
+
+.navbar-brand {
+  letter-spacing: .02em;
+}
+
+.auth-card {
+  max-width: 470px;
+}
+
+.card {
+  border-color: #e4e9f2;
+  border-radius: .8rem;
+}
+
+.milestone-card {
+  background: #fbfcfe;
+}
+
+.empty-state {
+  min-height: 180px;
+  display: grid;
+  align-content: center;
+}
+
+.form-control:focus {
+  border-color: var(--kora-blue);
+  box-shadow: 0 0 0 .2rem rgb(49 88 213 / 15%);
+}

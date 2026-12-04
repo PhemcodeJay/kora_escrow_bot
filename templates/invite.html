@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Deal invitation · Kora Escrow{% endblock %}
+{% block content %}
+<div class="auth-card card shadow-sm mx-auto">
+  <div class="card-body p-4 p-md-5">
+    <span class="badge text-bg-primary mb-3">Private invitation</span>
+    <h1 class="h3">Deal #{{ deal.id }}</h1>
+    <p class="text-secondary">{{ deal.amount_usdt|usdt }} USDT · Seller {{ deal.seller_email }}</p>
+    <p class="text-break">{{ deal.description }}</p>
+    <h2 class="h6 mt-4">Milestones</h2>
+    <ul class="list-group mb-3">
+      {% for milestone in milestones %}
+      <li class="list-group-item d-flex justify-content-between gap-3">
+        <span>{{ milestone.position }}. {{ milestone.title }}</span>
+        <span class="text-nowrap">{{ milestone.amount_usdt|usdt }} USDT</span>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="text-secondary small">Accepting records these terms in your account. No funds are deposited or moved.</p>
+    <form method="post" action="{{ url_for('accept_deal', deal_id=deal.id, token=token) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-primary w-100" type="submit">Accept invitation</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

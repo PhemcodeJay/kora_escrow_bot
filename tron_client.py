@@ -7,7 +7,7 @@ All transaction payloads are unsigned - the user's TronLink
 extension signs them. The bot never handles private keys.
 """
 
-BLOCKCHAIN_ENABLED = True
+BLOCKCHAIN_ENABLED = False
 USDT_DECIMALS = 6
 DEFAULT_FEE_LIMIT = 10_000_000
 
