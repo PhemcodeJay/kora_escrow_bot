@@ -26,6 +26,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _MAX_USDT = Decimal(1000000000000)
+_TESTNETS = {"tron-nile", "ethereum-sepolia", "bsc-testnet"}
 _csrf = CSRFProtect()
 
 
@@ -350,7 +351,44 @@ def create_web_app(
         if g.user["role"] != "admin":
             abort(404)
         disputes = db_call("list_open_web_disputes")
-        return render_template("admin.html", disputes=disputes)
+        deals = db_call("list_web_deals", g.user["id"], True)
+        operations = db_call("list_chain_operation_proposals")
+        return render_template(
+            "admin.html", disputes=disputes, deals=deals, operations=operations
+        )
+
+    @app.post("/admin/deals/<int:deal_id>/operations")
+    def propose_chain_operation(deal_id: int) -> Any:
+        login_required()
+        if g.user["role"] != "admin":
+            abort(404)
+        operation = request.form.get("operation", "").strip().upper()
+        network = request.form.get("network", "").strip()
+        pin = request.form.get("pin", "").strip()
+        if operation not in {"HOLD", "RELEASE"} or network not in _TESTNETS:
+            abort(400)
+        if not re.fullmatch(r"\d{8,12}", pin):
+            flash("Enter the configured 8-12 digit admin PIN.", "danger")
+            return redirect(url_for("admin"))
+        if not db_call("verify_admin_pin", g.user["id"], pin):
+            flash("PIN invalid or temporarily locked. No operation was proposed.", "danger")
+            return redirect(url_for("admin"))
+        proposal_id = db_call(
+            "create_chain_operation_proposal",
+            deal_id,
+            g.user["id"],
+            network,
+            operation,
+        )
+        if proposal_id is None:
+            abort(403)
+        flash(
+            f"Testnet {operation} proposal #{proposal_id} recorded. "
+            "It is not a transaction: an independent multisig signature, deployed contract, "
+            "and on-chain confirmation are still required.",
+            "warning",
+        )
+        return redirect(url_for("admin"))
 
     @app.post("/admin/deals/<int:deal_id>/resolve")
     def resolve_dispute(deal_id: int) -> Any:

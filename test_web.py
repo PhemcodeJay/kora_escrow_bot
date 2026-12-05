@@ -15,6 +15,7 @@ class FakeDatabase:
         self.next_id = 1
         self.deals = {}
         self.next_deal_id = 1
+        self.operations = []
 
     async def get_web_user(self, user_id):
         return self.users.get(user_id)
@@ -104,6 +105,33 @@ class FakeDatabase:
         deal["invite_token_hash"] = None
         deal["status"] = "ACTIVE"
         return "accepted"
+
+    async def verify_admin_pin(self, user_id, pin):
+        user = self.users.get(user_id)
+        if not user or user["role"] != "admin":
+            return False
+        return check_password_hash(user["admin_pin_hash"], pin)
+
+    async def create_chain_operation_proposal(
+        self, deal_id, admin_id, network, operation
+    ):
+        self.operations.append(
+            {
+                "id": len(self.operations) + 1,
+                "deal_id": deal_id,
+                "requested_by": self.users[admin_id]["email"],
+                "network": network,
+                "operation": operation,
+                "status": "AWAITING_MULTISIG",
+            }
+        )
+        return self.operations[-1]["id"]
+
+    async def list_chain_operation_proposals(self):
+        return self.operations
+
+    async def list_open_web_disputes(self):
+        return []
 
 
 @pytest.fixture
@@ -237,3 +265,76 @@ def test_private_invitation_acceptance_is_single_use(web_client):
     assert database.deals[1]["buyer_id"] == 2
     assert b"actual-recipient@example.net" in accepted.data
     assert client.get(invite_path).status_code == 404
+
+
+def test_admin_pin_creates_only_a_testnet_proposal(web_client):
+    client, database = web_client
+    admin = asyncio.run(
+        database.create_web_user(
+            "admin@example.com",
+            generate_password_hash("admin-long-password"),
+            "customer",
+        )
+    )
+    database.users[admin["id"]]["role"] = "admin"
+    database.users[admin["id"]]["admin_pin_hash"] = generate_password_hash(
+        "12345678", method="scrypt"
+    )
+    seller = asyncio.run(
+        database.create_web_user(
+            "seller@example.com",
+            generate_password_hash("seller-long-password"),
+            "customer",
+        )
+    )
+    database.deals[1] = {
+        "id": 1,
+        "seller_id": seller["id"],
+        "buyer_id": None,
+        "buyer_email": "",
+        "amount_usdt": 10,
+        "description": "Test escrow",
+        "status": "ACTIVE",
+        "created_at": datetime.now(timezone.utc),
+        "invite_token_hash": None,
+    }
+
+    with client.session_transaction() as browser_session:
+        browser_session["user_id"] = admin["id"]
+    page = client.get("/admin")
+    csrf_token = _csrf_token(page)
+    rejected_mainnet = client.post(
+        "/admin/deals/1/operations",
+        data={
+            "csrf_token": csrf_token,
+            "operation": "RELEASE",
+            "network": "ethereum-mainnet",
+            "pin": "12345678",
+        },
+    )
+    assert rejected_mainnet.status_code == 400
+    wrong_pin = client.post(
+        "/admin/deals/1/operations",
+        data={
+            "csrf_token": csrf_token,
+            "operation": "RELEASE",
+            "network": "ethereum-sepolia",
+            "pin": "87654321",
+        },
+    )
+    assert wrong_pin.status_code == 302
+    assert database.operations == []
+    response = client.post(
+        "/admin/deals/1/operations",
+        data={
+            "csrf_token": csrf_token,
+            "operation": "RELEASE",
+            "network": "ethereum-sepolia",
+            "pin": "12345678",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert b"AWAITING_MULTISIG" in response.data
+    assert len(database.operations) == 1
+    assert database.operations[0]["network"] == "ethereum-sepolia"

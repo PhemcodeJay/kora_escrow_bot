@@ -1,12 +1,14 @@
 """PostgreSQL persistence for the Kora dashboard and Telegram coordination layer."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import asyncio
+import json
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
 import asyncpg
-import json
+from werkzeug.security import check_password_hash
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS users (
@@ -124,8 +126,15 @@ CREATE TABLE IF NOT EXISTS web_users (
     email TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'customer' CHECK (role IN ('customer', 'admin')),
+    admin_pin_hash TEXT,
+    admin_pin_failed_attempts INTEGER NOT NULL DEFAULT 0,
+    admin_pin_locked_until TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE web_users ADD COLUMN IF NOT EXISTS admin_pin_hash TEXT;
+ALTER TABLE web_users ADD COLUMN IF NOT EXISTS admin_pin_failed_attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE web_users ADD COLUMN IF NOT EXISTS admin_pin_locked_until TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS web_deals (
     id BIGSERIAL PRIMARY KEY,
@@ -178,6 +187,19 @@ CREATE TABLE IF NOT EXISTS web_audit_events (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS web_chain_operations (
+    id BIGSERIAL PRIMARY KEY,
+    deal_id BIGINT NOT NULL REFERENCES web_deals(id),
+    requested_by BIGINT NOT NULL REFERENCES web_users(id),
+    network TEXT NOT NULL CHECK (network IN ('tron-nile', 'ethereum-sepolia', 'bsc-testnet')),
+    operation TEXT NOT NULL CHECK (operation IN ('HOLD', 'RELEASE')),
+    status TEXT NOT NULL DEFAULT 'AWAITING_MULTISIG'
+        CHECK (status IN ('AWAITING_MULTISIG', 'SUBMITTED', 'CONFIRMED', 'FAILED')),
+    transaction_hash TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 ALTER TABLE deals ADD COLUMN IF NOT EXISTS accepted_at TIMESTAMPTZ;
 ALTER TABLE deals ADD COLUMN IF NOT EXISTS held_at TIMESTAMPTZ;
 
@@ -195,6 +217,8 @@ CREATE INDEX IF NOT EXISTS web_deals_status_created_idx ON web_deals(status, cre
 CREATE INDEX IF NOT EXISTS web_milestones_deal_position_idx ON web_milestones(deal_id, position);
 CREATE INDEX IF NOT EXISTS web_disputes_status_created_idx ON web_disputes(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS web_audit_events_deal_created_idx ON web_audit_events(deal_id, created_at);
+CREATE INDEX IF NOT EXISTS web_chain_operations_deal_created_idx ON web_chain_operations(deal_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS web_chain_operations_status_idx ON web_chain_operations(status, created_at);
 """
 
 
@@ -503,6 +527,27 @@ class Database:
             )
             return dict(row) if row else None
 
+    async def create_web_admin(
+        self, email: str, password_hash: str, pin_hash: str
+    ) -> dict[str, Any] | None:
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    """INSERT INTO web_users (email, password_hash, role, admin_pin_hash)
+                       VALUES ($1, $2, 'admin', $3)
+                       ON CONFLICT (email) DO NOTHING
+                       RETURNING id, email, role""",
+                    email, password_hash, pin_hash,
+                )
+                if row is None:
+                    return None
+                await conn.execute(
+                    """INSERT INTO web_audit_events (actor_id, action, details)
+                       VALUES ($1, 'admin_account_created', '{}'::jsonb)""",
+                    row["id"],
+                )
+                return dict(row)
+
     async def get_web_user_by_email(self, email: str) -> dict[str, Any] | None:
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
@@ -517,6 +562,118 @@ class Database:
                 "SELECT id, email, role FROM web_users WHERE id=$1", user_id
             )
             return dict(row) if row else None
+
+    async def set_admin_pin_by_email(self, email: str, pin_hash: str) -> bool:
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    """UPDATE web_users
+                       SET admin_pin_hash=$2, admin_pin_failed_attempts=0,
+                           admin_pin_locked_until=NULL
+                       WHERE email=$1 AND role='admin'
+                       RETURNING id""",
+                    email, pin_hash,
+                )
+                if row is None:
+                    return False
+                await conn.execute(
+                    """INSERT INTO web_audit_events (actor_id, action, details)
+                       VALUES ($1, 'admin_pin_rotated', '{}'::jsonb)""",
+                    row["id"],
+                )
+                return True
+
+    async def verify_admin_pin(self, user_id: int, pin: str) -> bool:
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    """SELECT role, admin_pin_hash, admin_pin_failed_attempts,
+                              admin_pin_locked_until > NOW() AS is_locked
+                       FROM web_users WHERE id=$1 FOR UPDATE""",
+                    user_id,
+                )
+                if row is None or row["role"] != "admin":
+                    return False
+                if row["is_locked"]:
+                    await conn.execute(
+                        """INSERT INTO web_audit_events (actor_id, action, details)
+                           VALUES ($1, 'admin_pin_locked_attempt', '{}'::jsonb)""",
+                        user_id,
+                    )
+                    return False
+
+                pin_hash = row["admin_pin_hash"]
+                valid = bool(
+                    pin_hash
+                    and await asyncio.to_thread(check_password_hash, pin_hash, pin)
+                )
+                if not valid:
+                    attempts = int(row["admin_pin_failed_attempts"]) + 1
+                    lock_account = attempts >= 5
+                    await conn.execute(
+                        """UPDATE web_users
+                           SET admin_pin_failed_attempts=$2,
+                               admin_pin_locked_until=CASE WHEN $3
+                                   THEN NOW() + INTERVAL '15 minutes'
+                                   ELSE NULL END
+                           WHERE id=$1""",
+                        user_id, 0 if lock_account else attempts, lock_account,
+                    )
+                    await conn.execute(
+                        """INSERT INTO web_audit_events (actor_id, action, details)
+                           VALUES ($1, 'admin_pin_failed', $2::jsonb)""",
+                        user_id,
+                        json.dumps({"locked": lock_account}),
+                    )
+                    return False
+
+                await conn.execute(
+                    """UPDATE web_users SET admin_pin_failed_attempts=0,
+                       admin_pin_locked_until=NULL WHERE id=$1""",
+                    user_id,
+                )
+                await conn.execute(
+                    """INSERT INTO web_audit_events (actor_id, action, details)
+                       VALUES ($1, 'admin_pin_verified', '{}'::jsonb)""",
+                    user_id,
+                )
+                return True
+
+    async def create_chain_operation_proposal(
+        self, deal_id: int, admin_id: int, network: str, operation: str
+    ) -> int | None:
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    """INSERT INTO web_chain_operations
+                       (deal_id, requested_by, network, operation)
+                       SELECT $1, $2, $3, $4
+                       WHERE EXISTS (SELECT 1 FROM web_users
+                                    WHERE id=$2 AND role='admin')
+                       RETURNING id""",
+                    deal_id, admin_id, network, operation,
+                )
+                if row is None:
+                    return None
+                await conn.execute(
+                    """INSERT INTO web_audit_events
+                       (actor_id, deal_id, action, details)
+                       VALUES ($1, $2, 'chain_operation_proposed', $3::jsonb)""",
+                    admin_id, deal_id,
+                    json.dumps({"network": network, "operation": operation}),
+                )
+                return int(row["id"])
+
+    async def list_chain_operation_proposals(self) -> list[dict[str, Any]]:
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """SELECT o.id, o.deal_id, o.network, o.operation, o.status,
+                          o.transaction_hash, o.created_at, u.email AS requested_by
+                   FROM web_chain_operations o
+                   JOIN web_users u ON u.id=o.requested_by
+                   ORDER BY o.created_at DESC LIMIT 100"""
+            )
+            return [dict(row) for row in rows]
 
     async def create_web_deal(
         self,
