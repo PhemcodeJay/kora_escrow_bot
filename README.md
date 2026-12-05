@@ -4,9 +4,9 @@ Kora is a PostgreSQL-backed deal coordination app with a Flask customer dashboar
 
 ## Important: settlement is not implemented
 
-This release is **not a funded escrow service**. The web dashboard and Telegram bot do not accept deposits, hold funds, verify blockchain transactions, or execute releases/refunds. Milestone completion and dispute resolution update workflow records only. Do not send USDT based on a Kora status or message.
+This release is **not a production or funded escrow service**. The web dashboard and Telegram bot do not accept deposits, verify blockchain transactions, broadcast chain operations, or report a proposal as settled. Milestone completion and dispute resolution update workflow records only. Do not send mainnet USDT based on a Kora status or message.
 
-TRON, Ethereum, and BNB Smart Chain settlement, production escrow contracts, on-chain transaction monitoring, email verification, and financial accounting are not implemented. `solidity/USDT_escrow.sol` is an incomplete, unaudited draft; do not compile, deploy, or fund it. Blockchain operations are hard-disabled in application configuration.
+Mainnet is the only intended launch network; the application does not use public testnets. Email verification is required for web accounts and is delivered over configured SMTP. Mainnet transaction monitoring and double-entry ledger posting are not yet integrated. `solidity/USDT_escrow.sol` remains an incomplete, unaudited legacy draft; do not deploy or fund it. Blockchain operations are hard-disabled in application configuration.
 
 ## Features in this release
 
@@ -15,10 +15,15 @@ TRON, Ethereum, and BNB Smart Chain settlement, production escrow contracts, on-
 - One-time, high-entropy invitation links for counterparties.
 - Sequential seller submissions and buyer milestone acknowledgements.
 - Participant dispute records and an administrator review panel.
+- Admin PIN re-authentication with a five-failure, 15-minute lockout and audit entries.
 - CSRF protection, secure password hashing, signed `HttpOnly` sessions, and basic security headers.
 - Telegram deal creation and dispute coordination via webhook.
 
-Milestone acknowledgement and admin dispute resolution do **not** release or refund funds. Invitation links are bearer secrets: share them privately and treat them like passwords. The optional contact email is only a note; the app does not verify it or send email.
+Milestone acknowledgement and admin dispute resolution do **not** release or refund funds. Invitation links are bearer secrets: share them privately and treat them like passwords. The optional buyer contact email on a deal is only a note and is not separately verified.
+
+Admin PIN storage and lockout are provisioned, but PIN verification does not create or authorize a chain operation. There is no signing or broadcasting flow.
+
+`solidity/KoraEscrow.sol` is a local-test-only contract implementation. It holds a single configured ERC-20-compatible token, requires the immutable arbitrator multisig for HOLD/RELEASE, and pays only the beneficiary fixed at deposit. It is **not audited** and is not approved for mainnet. Local EVM tests do not constitute a public-chain deployment or audit.
 
 ## Local setup
 
@@ -26,7 +31,7 @@ Requires Python 3.11+ and PostgreSQL.
 
 1. Create a Telegram bot with `@BotFather` if you want the Telegram integration.
 2. Create a PostgreSQL database.
-3. Copy `.env.example` to `.env`. Configure `DATABASE_URL`, `BOT_TOKEN`, `WEBHOOK_SECRET`, a public HTTPS `WEBHOOK_URL`, and a random `SESSION_SECRET` of at least 32 characters. Never commit `.env`.
+3. Copy `.env.example` to `.env`. Configure `DATABASE_URL`, `BOT_TOKEN`, `WEBHOOK_SECRET`, a public HTTPS `WEBHOOK_URL`, `WEB_BASE_URL`, a random `SESSION_SECRET` of at least 32 characters, and the SMTP settings. Never commit `.env`.
 4. Install and start:
 
    ```powershell
@@ -46,19 +51,29 @@ Public registration always creates a customer account. Create administrator acco
 python manage_web_admin.py
 ```
 
-The command prompts for the account email and password and writes a password hash to PostgreSQL. Do not expose this command as a public endpoint.
+The command prompts for the account email, password, and 8-12 digit admin PIN, then sends an email-verification link. Passwords and PINs are stored as scrypt hashes. To rotate the PIN for an existing administrator, run `python manage_web_admin.py --reset-pin ADMIN_EMAIL`. Do not expose these commands as public endpoints.
 
 ## Render deployment
 
-The included `render.yaml` provisions a Render web service and PostgreSQL database. Deploy the Blueprint and configure the prompted Telegram secrets. Render generates `SESSION_SECRET`; set `WEBHOOK_SECRET` to a random value allowed by Telegram. The service defaults to blockchain-disabled mode.
+The included `render.yaml` provisions a Render web service and PostgreSQL database. Deploy the Blueprint and configure the prompted Telegram and SMTP secrets. Render generates `SESSION_SECRET`; set `WEBHOOK_SECRET` to a random value allowed by Telegram. The service defaults to blockchain-disabled mode.
 
 ## Tests
 
-Run the focused web security tests and project tests with:
+Install the test dependencies and run the project tests with:
 
 ```powershell
-pytest
+pip install -r requirements-dev.txt
+python -m pytest -q test_web.py test_admin_pin.py test_fix.py test_import.py
 ```
+
+Compile and exercise the escrow state machine against a local in-memory EVM:
+
+```powershell
+npm install
+npm test
+```
+
+Do not configure chain addresses or enable blockchain operations. Production mainnet settlement requires audited production contracts, chain-specific signer and confirmation-monitor integrations, a double-entry accounting workflow, operational procedures, and end-to-end testing before any funds are accepted.
 
 ## Project layout
 
@@ -68,4 +83,5 @@ pytest
 - `templates/`, `static/` — Bootstrap dashboard templates and browser behavior.
 - `handlers/telegram.py` — Telegram deal coordination.
 - `manage_web_admin.py` — local, interactive administrator provisioning.
+- `solidity/KoraEscrow.sol` — unaudited, test-only ERC-20 escrow state machine.
 - `solidity/USDT_escrow.sol` — unsafe legacy draft, not for deployment.

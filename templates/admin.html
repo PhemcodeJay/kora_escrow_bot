@@ -7,81 +7,10 @@
   <p class="text-secondary mb-0">Review coordination records and record an administrative outcome.</p>
 </div>
 <div class="alert alert-warning">
-  <strong>Testnet proposals only.</strong> PIN verification does not sign or send transactions.
-  Proposals remain pending until an independent multisig executes them and a chain monitor confirms
-  the expected contract event. Mainnet is not available.
+  <strong>Mainnet settlement is not enabled.</strong> Kora does not have a production
+  contract deployment, transaction signer, confirmation monitor, or independent audit.
+  No mainnet or testnet transaction can be proposed, signed, broadcast, or verified here.
 </div>
-
-<section class="card shadow-sm mb-4">
-  <div class="card-body p-4">
-    <h2 class="h5">Testnet HOLD / RELEASE proposals</h2>
-    <p class="small text-secondary">These are audit records, not executable transactions. A reviewed and deployed escrow contract is required.</p>
-    {% if deals %}
-    <div class="table-responsive">
-      <table class="table align-middle">
-        <thead><tr><th>Deal</th><th>Status</th><th>Requested action</th></tr></thead>
-        <tbody>
-          {% for deal in deals %}
-          <tr>
-            <td>#{{ deal.id }} · {{ deal.amount_usdt|usdt }} USDT</td>
-            <td>{{ deal.status }}</td>
-            <td>
-              <form class="row g-2" method="post" action="{{ url_for('propose_chain_operation', deal_id=deal.id) }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <div class="col-md-3">
-                  <select class="form-select form-select-sm" name="operation" aria-label="Operation">
-                    <option value="HOLD">HOLD</option><option value="RELEASE">RELEASE</option>
-                  </select>
-                </div>
-                <div class="col-md-3">
-                  <select class="form-select form-select-sm" name="network" aria-label="Test network">
-                    <option value="tron-nile">TRON Nile</option>
-                    <option value="ethereum-sepolia">Ethereum Sepolia</option>
-                    <option value="bsc-testnet">BNB Smart Chain testnet</option>
-                  </select>
-                </div>
-                <div class="col-md-3">
-                  <input class="form-control form-control-sm" name="pin" type="password" inputmode="numeric" pattern="[0-9]{8,12}" minlength="8" maxlength="12" autocomplete="off" placeholder="Admin PIN" required>
-                </div>
-                <div class="col-md-3"><button class="btn btn-sm btn-outline-primary" type="submit">Record proposal</button></div>
-              </form>
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    {% else %}
-    <p class="text-secondary mb-0">No deal records available.</p>
-    {% endif %}
-  </div>
-</section>
-
-<section class="card shadow-sm mb-4">
-  <div class="card-body p-4">
-    <h2 class="h5">Operation proposal log</h2>
-    {% if operations %}
-    <div class="table-responsive">
-      <table class="table table-sm align-middle mb-0">
-        <thead><tr><th>ID / Deal</th><th>Network</th><th>Operation</th><th>Status</th><th>Requested by</th></tr></thead>
-        <tbody>
-          {% for operation in operations %}
-          <tr>
-            <td>#{{ operation.id }} / #{{ operation.deal_id }}</td>
-            <td>{{ operation.network }}</td>
-            <td>{{ operation.operation }}</td>
-            <td>{{ operation.status }}</td>
-            <td class="text-break">{{ operation.requested_by }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    {% else %}
-    <p class="text-secondary mb-0">No operation proposals.</p>
-    {% endif %}
-  </div>
-</section>
 
 <h2 class="h4 mb-3">Open disputes</h2>
 {% if disputes %}

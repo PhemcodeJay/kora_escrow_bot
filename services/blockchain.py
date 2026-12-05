@@ -21,21 +21,14 @@ the required verification checks.
 from __future__ import annotations
 
 import logging
+import os
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Optional
 
 from tronpy import Tron
-from tronpy.providers import HTTPProvider
 
-from config import (
-    BLOCKCHAIN_ENABLED,
-    BLOCKCHAIN_MODE,
-    TRON_RPC_URL,
-    TRON_API_KEY,
-    USDT_CONTRACT_ADDRESS,
-    ESCROW_CONTRACT_ADDRESS,
-    APP_ENV,
-)
+from config import BLOCKCHAIN_ENABLED
+from tron_client import USDT_CONTRACT_ADDRESS
 
 logger = logging.getLogger("kora.blockchain")
 
@@ -48,23 +41,12 @@ _service: Optional[dict] = None
 
 
 def init_service() -> None:
-    """Initialize the global blockchain service instance."""
+    """Keep the unimplemented chain integration fail-closed."""
     global _service
-    from config import BLOCKCHAIN_ENABLED
-
     if not BLOCKCHAIN_ENABLED:
         logger.warning("Blockchain not enabled; service not initialized.")
         return
-
-    from .blockchain import get_tron_client, USDTClient, EscrowService  # type: ignore
-
-    tron = get_tron_client()
-    _service = {
-        "tron": tron,
-        "usdt": USDTClient(tron),
-        "escrow": EscrowService(tron),
-    }
-    logger.info("Blockchain service initialized on network %s", _resolve_network())
+    raise RuntimeError("Blockchain settlement integration is not implemented.")
 
 
 def get_service() -> Optional[dict]:
@@ -77,7 +59,7 @@ class EscrowService:
 
     def __init__(self, tron: Tron, escrow_address: str | None = None) -> None:
         self.tron = tron
-        self.escrow_address = escrow_address or ESCROW_CONTRACT_ADDRESS
+        self.escrow_address = escrow_address or os.getenv("ESCROW_CONTRACT_ADDRESS", "").strip()
         if not self.escrow_address:
             raise RuntimeError("Escrow contract address not configured.")
         self.abi = [
@@ -120,49 +102,22 @@ class USDTClient:
         try:
             raw = self.contract.balanceOf(address)
             return Decimal(raw) / 1_000_000
-        except Exception as e:
+        except Exception:
             logger.exception("Failed to get USDT balance for %s", address)
-            return Decimal("0")
+            raise
 
     def allowance(self, owner: str, spender: str) -> Decimal:
         """Return USDT allowance (6 decimals)."""
         try:
             raw = self.contract.allowance(owner, spender)
             return Decimal(raw) / 1_000_000
-        except Exception as e:
+        except Exception:
             logger.exception("Failed to get USDT allowance %s→%s", owner, spender)
-            return Decimal("0")
+            raise
 
 
 def get_tron_client() -> Tron:
-    """Get a connected Tron client instance."""
+    """Fail closed until the production chain adapter has been implemented."""
     if not BLOCKCHAIN_ENABLED:
         raise RuntimeError("Blockchain operations are disabled (BLOCKCHAIN_ENABLED=false).")
-
-    network = _resolve_network()
-    if network == "simulator":
-        from unittest.mock import MagicMock
-
-        client = MagicMock(spec=Tron)
-        client.chain_id = "simulator"
-        client.get_block_number.return_value = 0
-        client.get_transaction.return_value = {"block_number": 0}
-        client.get_transaction_receipt.return_value = {"result": {}, "block_number": 0}
-        client.contract = lambda addr, abi=None: MagicMock()
-        return client  # type: ignore
-
-    rpc_url = TRON_RPC_URL or ("https://api.trongrid.io" if "mainnet" in _resolve_network() else "https://nile.trongrid.io")
-    api_key = TRON_API_KEY or ""
-    return Tron(HTTPProvider(rpc_url, api_key=api_key))
-
-
-def _resolve_network() -> str:
-    """Resolve the TRON network name based on configuration."""
-    mode = (BLOCKCHAIN_MODE or "mainnet").strip().lower()
-    if mode == "mainnet":
-        return "mainnet"
-    if mode == "testnet":
-        return "nile"
-    if mode == "simulator" or APP_ENV == "development":
-        return "simulator"
-    return mode
+    raise RuntimeError("Blockchain settlement integration is not implemented.")

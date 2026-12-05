@@ -23,14 +23,10 @@ logger = logging.getLogger("kora.transfer")
 # TRC-20 USDT contract addresses per network.
 # Official Tron USDT contract (Tether Ltd.): TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t
 USDT_CONTRACT = {
-    "mainnet": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",   # mainnet USDT
-    "nile":    "TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj",   # Nile testnet USDT
-    "shasta":  "TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs",   # Shasta testnet USDT
+    "mainnet": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
 }
 
 NETWORK_MAINNET = "mainnet"
-NETWORK_NILE = "nile"
-NETWORK_SHASTA = "shasta"
 DEFAULT_FEE_LIMIT = 10_000_000   # 10 TRX
 USDT_DECIMALS = 6
 USDT_SCALE = 10 ** USDT_DECIMALS
@@ -53,18 +49,13 @@ def _require_enabled() -> None:
 
 
 def _resolve_network(network: str) -> str:
-    """Map a network name to a supported network and validate the mode."""
+    """Validate the sole supported target network and configured mode."""
     n = (network or "").strip().lower()
     if n not in USDT_CONTRACT:
-        raise BlockchainConfigError(f"Unsupported network: {network!r}")
-    # Never allow a testnet build to touch mainnet (and vice-versa).
-    if BLOCKCHAIN_MODE in ("simulator", "testnet") and n == NETWORK_MAINNET:
+        raise BlockchainConfigError("Only TRON mainnet is supported.")
+    if BLOCKCHAIN_MODE != "mainnet":
         raise BlockchainConfigError(
-            f"Refusing mainnet operation while BLOCKCHAIN_MODE={BLOCKCHAIN_MODE!r}"
-        )
-    if BLOCKCHAIN_MODE == "mainnet" and n != NETWORK_MAINNET:
-        raise BlockchainConfigError(
-            f"Refusing {n} operation while BLOCKCHAIN_MODE='mainnet'"
+            f"Mainnet operations require BLOCKCHAIN_MODE='mainnet', not {BLOCKCHAIN_MODE!r}."
         )
     return n
 

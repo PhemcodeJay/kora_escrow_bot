@@ -1,17 +1,40 @@
 """Provision an administrator account outside the public registration flow."""
 from __future__ import annotations
 
-import asyncio
 import argparse
+import asyncio
+import hashlib
 import os
 import re
+import secrets
 from getpass import getpass
+from urllib.parse import urlsplit
 
 from werkzeug.security import generate_password_hash
 
 from db import Database
+from services.email import send_verification_email
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _admin_verification_url(token: str) -> str:
+    base_url = (
+        os.getenv("WEB_BASE_URL", "").strip()
+        or os.getenv("RENDER_EXTERNAL_URL", "").strip()
+    )
+    parsed = urlsplit(base_url)
+    if (
+        parsed.scheme != "https"
+        or not parsed.netloc
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+        or parsed.username
+        or parsed.password
+    ):
+        raise RuntimeError("Set WEB_BASE_URL to the deployed HTTPS origin before provisioning admins.")
+    return f"{base_url.rstrip('/')}/verify-email/{token}"
 
 
 def _prompt_admin_pin() -> str:
@@ -51,7 +74,12 @@ async def provision_admin() -> None:
         )
         if user is None:
             raise RuntimeError("An account with that email already exists.")
-        print(f"Administrator account created for {email}.")
+        token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        if not await database.create_email_verification_token(user["id"], token_hash):
+            raise RuntimeError("Could not create an administrator email-verification token.")
+        send_verification_email(email, _admin_verification_url(token))
+        print(f"Administrator account created for {email}; verify the emailed link before signing in.")
     finally:
         await database.close()
 

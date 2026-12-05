@@ -5,6 +5,7 @@ blockchain operation is NOT performed in this deployment.
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 from decimal import Decimal, InvalidOperation
@@ -17,6 +18,8 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Message
 
 from db import Database
+
+logger = logging.getLogger(__name__)
 
 # FIX: split into two routers so that command handlers are ALWAYS evaluated
 # before FSM state handlers. In bot.py include `cmd_router` BEFORE `flow_router`:
@@ -82,19 +85,21 @@ async def start_handler(message: Message, db: Database, bot: Bot, state: FSMCont
         }
         if result == "joined":
             deal = await db.get_deal(deal_id)
+            if deal is None:
+                await message.answer("You joined the deal, but its details are temporarily unavailable.")
+                return
             await message.answer(
                 f"You joined deal #{deal_id}.\n\n{_deal_summary(deal)}",
                 disable_web_page_preview=True,
             )
-            if deal:
-                try:
-                    await bot.send_message(
-                        deal["seller_tg_id"],
-                        f"The buyer joined deal #{deal_id}. Status: JOINED.\n"
-                        "No funds have been deposited or moved.",
-                    )
-                except Exception:
-                    pass
+            try:
+                await bot.send_message(
+                    deal["seller_tg_id"],
+                    f"The buyer joined deal #{deal_id}. Status: JOINED.\n"
+                    "No funds have been deposited or moved.",
+                )
+            except Exception:
+                logger.exception("Could not notify seller after buyer joined deal %s", deal_id)
         else:
             await message.answer(responses.get(result, "Unable to join this invitation."))
         return
@@ -153,8 +158,8 @@ async def status_handler(message: Message, db: Database):
 @cmd_router.message(Command("support"))
 async def support_handler(message: Message):
     await message.answer(
-        "For support, please contact the bot administrator or visit the project repository.\n\n"
-        "If you believe there's an issue with a deal, use /admin_orders to report it to an administrator."
+        "For support, contact the bot administrator. To flag a deal for review, "
+        "use /dispute DEAL_ID reason."
     )
 
 
@@ -229,7 +234,7 @@ async def dispute_handler(message: Message, db: Database, bot: Bot):
                     parse_mode="HTML",
                 )
             except Exception:
-                pass
+                logger.exception("Could not notify the administrator about disputed deal %s", parts[1])
 
 
 @cmd_router.message(Command("cancel_deal"))

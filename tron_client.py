@@ -18,7 +18,7 @@ USDT_CONTRACT_ADDRESS = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 class TronClient:
     """Tron blockchain client for USDT TRC-20 escrow operations.
 
-    Supports mainnet, Nile testnet, and Shasta testnet.
+    Supports TRON mainnet only.
     All USDT transactions use the standard USDT TRC-20 contract address.
     All transaction payloads are unsigned - user's TronLink extension signs them.
     """
@@ -28,7 +28,7 @@ class TronClient:
 
         Args:
             api_key: TronGrid API key
-            network: Network name - "mainnet", "nile", or "shasta"
+            network: The only supported network is "mainnet".
         """
         import json
         from urllib import parse
@@ -67,17 +67,10 @@ class TronClient:
                 with urlopen(request) as response:
                     return json.loads(response.read().decode("utf-8"))
 
-        if network == "mainnet":
-            self.rpc = TronGridHTTP("https://api.trongrid.io", api_key)
-            self.chain_id = "mainnet"
-        elif network == "nile":
-            self.rpc = TronGridHTTP("https://nile.trongrid.io", api_key)
-            self.chain_id = "nile"
-        elif network == "shasta":
-            self.rpc = TronGridHTTP("https://api.shasta.trongrid.io", api_key)
-            self.chain_id = "shasta"
-        else:
-            raise ValueError(f"Unknown network: {network}")
+        if network != "mainnet":
+            raise ValueError("Only TRON mainnet is supported.")
+        self.rpc = TronGridHTTP("https://api.trongrid.io", api_key)
+        self.chain_id = "mainnet"
 
         self.network = network
         self.usdt_address = USDT_CONTRACT_ADDRESS

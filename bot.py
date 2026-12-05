@@ -10,8 +10,8 @@ import logging
 import os
 import re
 import asyncio
-from contextlib import suppress
 from typing import Any
+from urllib.parse import urlsplit
 
 from aiohttp import web
 from aiogram import Bot, Dispatcher
@@ -96,8 +96,23 @@ if not DATABASE_URL:
     raise RuntimeError("DATABASE_URL is required (configure Render PostgreSQL)")
 if not WEBHOOK_URL:
     raise RuntimeError("RENDER_EXTERNAL_URL or WEBHOOK_URL is required for webhook deployment")
-if not WEBHOOK_PATH.startswith("/"):
-    raise RuntimeError("WEBHOOK_PATH must begin with '/'")
+parsed_webhook_url = urlsplit(WEBHOOK_URL)
+if (
+    parsed_webhook_url.scheme != "https"
+    or not parsed_webhook_url.netloc
+    or parsed_webhook_url.path not in ("", "/")
+    or parsed_webhook_url.query
+    or parsed_webhook_url.fragment
+    or parsed_webhook_url.username
+    or parsed_webhook_url.password
+):
+    raise RuntimeError("WEBHOOK_URL must be an HTTPS origin without credentials, path, query, or fragment")
+if (
+    not WEBHOOK_PATH.startswith("/")
+    or WEBHOOK_PATH.startswith("//")
+    or not re.fullmatch(r"/[A-Za-z0-9/_-]*", WEBHOOK_PATH)
+):
+    raise RuntimeError("WEBHOOK_PATH must be a simple absolute URL path")
 if not WEBHOOK_SECRET or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", WEBHOOK_SECRET):
     raise RuntimeError("WEBHOOK_SECRET is required and must contain only A-Z, a-z, 0-9, _ or -")
 # --- Bot / dispatcher -------------------------------------------------------
@@ -162,11 +177,8 @@ async def on_startup(bot: Bot) -> None:
 
 async def on_shutdown(bot: Bot) -> None:
     global database, web_loop
-    with suppress(Exception):
-        # FIX: drop_pending_updates=True on shutdown so Telegram does not
-        # re-deliver stale updates after a restart (this is what caused the
-        # 26-minute-delayed /escrow to be processed on the next boot).
-        await bot.delete_webhook(drop_pending_updates=True)
+    # Keep the webhook registered across graceful restarts so Telegram can
+    # retain and retry updates while the service is restarting.
     if database is not None:
         await database.close()
         database = None
@@ -176,14 +188,24 @@ async def on_shutdown(bot: Bot) -> None:
 
 
 async def health(_request: web.Request) -> web.Response:
-    db_status = "connected" if database is not None else "disconnected"
+    if database is None:
+        return web.json_response(
+            {"status": "unhealthy", "service": "kora-escrow", "database_status": "disconnected"},
+            status=503,
+        )
+    try:
+        await asyncio.wait_for(database.pool.fetchval("SELECT 1"), timeout=3)
+    except Exception:
+        logger.exception("Health check database query failed")
+        return web.json_response(
+            {"status": "unhealthy", "service": "kora-escrow", "database_status": "unavailable"},
+            status=503,
+        )
     return web.json_response({
         "status": "ok",
         "service": "kora-escrow",
-        "blockchain_enabled": BLOCKCHAIN_ENABLED,
-        "blockchain_mode": BLOCKCHAIN_MODE,
-        "database_status": db_status,
-        "transfer_module": "available" if _TRANSFER_AVAILABLE else "missing",
+        "database_status": "connected",
+        "settlement": "disabled",
     })
 
 

@@ -2,6 +2,7 @@ import asyncio
 import re
 import threading
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 import pytest
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -15,7 +16,6 @@ class FakeDatabase:
         self.next_id = 1
         self.deals = {}
         self.next_deal_id = 1
-        self.operations = []
 
     async def get_web_user(self, user_id):
         return self.users.get(user_id)
@@ -31,10 +31,26 @@ class FakeDatabase:
             "email": email,
             "password_hash": password_hash,
             "role": role,
+            "email_verified_at": None,
         }
         self.users[self.next_id] = user
         self.next_id += 1
         return user
+
+    async def create_email_verification_token(self, user_id, token_hash):
+        user = self.users.get(user_id)
+        if not user or user["email_verified_at"] is not None:
+            return False
+        self.verification_tokens = getattr(self, "verification_tokens", {})
+        self.verification_tokens[token_hash] = user_id
+        return True
+
+    async def verify_email_token(self, token_hash):
+        user_id = getattr(self, "verification_tokens", {}).pop(token_hash, None)
+        if user_id is None:
+            return False
+        self.users[user_id]["email_verified_at"] = datetime.now(timezone.utc)
+        return True
 
     async def list_web_deals(self, user_id, is_admin):
         return [
@@ -112,31 +128,20 @@ class FakeDatabase:
             return False
         return check_password_hash(user["admin_pin_hash"], pin)
 
-    async def create_chain_operation_proposal(
-        self, deal_id, admin_id, network, operation
-    ):
-        self.operations.append(
-            {
-                "id": len(self.operations) + 1,
-                "deal_id": deal_id,
-                "requested_by": self.users[admin_id]["email"],
-                "network": network,
-                "operation": operation,
-                "status": "AWAITING_MULTISIG",
-            }
-        )
-        return self.operations[-1]["id"]
-
-    async def list_chain_operation_proposals(self):
-        return self.operations
-
     async def list_open_web_disputes(self):
         return []
 
 
 @pytest.fixture
-def web_client():
+def web_client(monkeypatch):
     database = FakeDatabase()
+    database.sent_emails = []
+    monkeypatch.setattr(
+        "web.send_verification_email",
+        lambda email, verification_url: database.sent_emails.append(
+            (email, verification_url)
+        ),
+    )
     loop = asyncio.new_event_loop()
     thread = threading.Thread(target=loop.run_forever)
     thread.start()
@@ -160,6 +165,40 @@ def _csrf_token(response):
     match = re.search(rb'name="csrf_token" value="([^"]+)"', response.data)
     assert match
     return match.group(1).decode()
+
+
+def _register_and_verify(client, database, email, password):
+    page = client.get("/register")
+    response = client.post(
+        "/register",
+        data={
+            "csrf_token": _csrf_token(page),
+            "email": email,
+            "password": password,
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert database.sent_emails[-1][0] == email
+    verification_path = urlsplit(database.sent_emails[-1][1]).path
+    page = client.get(verification_path)
+    verified = client.post(
+        verification_path,
+        data={"csrf_token": _csrf_token(page)},
+        follow_redirects=True,
+    )
+    assert verified.status_code == 200
+    login_page = client.get("/login")
+    signed_in = client.post(
+        "/login",
+        data={
+            "csrf_token": _csrf_token(login_page),
+            "email": email,
+            "password": password,
+        },
+        follow_redirects=True,
+    )
+    return signed_in
 
 
 def test_registration_requires_csrf_and_creates_customer(web_client):
@@ -186,7 +225,30 @@ def test_registration_requires_csrf_and_creates_customer(web_client):
     user = database.users[1]
     assert user["role"] == "customer"
     assert check_password_hash(user["password_hash"], "a-long-enough-password")
-    assert b"Deal dashboard" in response.data
+    assert user["email_verified_at"] is None
+    assert b"verify your account before signing in" in response.data
+    assert len(database.sent_emails) == 1
+    assert client.get("/").status_code == 302
+
+    verification_path = urlsplit(database.sent_emails[0][1]).path
+    page = client.get(verification_path)
+    verified = client.post(
+        verification_path,
+        data={"csrf_token": _csrf_token(page)},
+        follow_redirects=True,
+    )
+    assert b"Email verified" in verified.data
+    login_page = client.get("/login")
+    signed_in = client.post(
+        "/login",
+        data={
+            "csrf_token": _csrf_token(login_page),
+            "email": "buyer@example.com",
+            "password": "a-long-enough-password",
+        },
+        follow_redirects=True,
+    )
+    assert b"Deal dashboard" in signed_in.data
 
 
 def test_login_rejects_external_redirect(web_client):
@@ -197,6 +259,7 @@ def test_login_rejects_external_redirect(web_client):
     database.users[user_id]["password_hash"] = generate_password_hash(
         "another-long-password"
     )
+    database.users[user_id]["email_verified_at"] = datetime.now(timezone.utc)
     page = client.get("/login?next=//attacker.example")
     response = client.post(
         "/login?next=//attacker.example",
@@ -212,14 +275,8 @@ def test_login_rejects_external_redirect(web_client):
 
 def test_private_invitation_acceptance_is_single_use(web_client):
     client, database = web_client
-    page = client.get("/register")
-    client.post(
-        "/register",
-        data={
-            "csrf_token": _csrf_token(page),
-            "email": "seller@example.com",
-            "password": "seller-long-password",
-        },
+    _register_and_verify(
+        client, database, "seller@example.com", "seller-long-password"
     )
     page = client.get("/")
     response = client.post(
@@ -244,14 +301,8 @@ def test_private_invitation_acceptance_is_single_use(web_client):
         data={"csrf_token": _csrf_token(response)},
         follow_redirects=True,
     )
-    page = client.get("/register")
-    client.post(
-        "/register",
-        data={
-            "csrf_token": _csrf_token(page),
-            "email": "actual-recipient@example.net",
-            "password": "recipient-long-password",
-        },
+    _register_and_verify(
+        client, database, "actual-recipient@example.net", "recipient-long-password"
     )
     invitation = client.get(invite_path)
     assert invitation.status_code == 200
@@ -267,7 +318,7 @@ def test_private_invitation_acceptance_is_single_use(web_client):
     assert client.get(invite_path).status_code == 404
 
 
-def test_admin_pin_creates_only_a_testnet_proposal(web_client):
+def test_admin_panel_disables_settlement_and_exposes_no_testnet_flow(web_client):
     client, database = web_client
     admin = asyncio.run(
         database.create_web_user(
@@ -277,64 +328,15 @@ def test_admin_pin_creates_only_a_testnet_proposal(web_client):
         )
     )
     database.users[admin["id"]]["role"] = "admin"
-    database.users[admin["id"]]["admin_pin_hash"] = generate_password_hash(
-        "12345678", method="scrypt"
-    )
-    seller = asyncio.run(
-        database.create_web_user(
-            "seller@example.com",
-            generate_password_hash("seller-long-password"),
-            "customer",
-        )
-    )
-    database.deals[1] = {
-        "id": 1,
-        "seller_id": seller["id"],
-        "buyer_id": None,
-        "buyer_email": "",
-        "amount_usdt": 10,
-        "description": "Test escrow",
-        "status": "ACTIVE",
-        "created_at": datetime.now(timezone.utc),
-        "invite_token_hash": None,
-    }
-
+    database.users[admin["id"]]["email_verified_at"] = datetime.now(timezone.utc)
     with client.session_transaction() as browser_session:
         browser_session["user_id"] = admin["id"]
-    page = client.get("/admin")
-    csrf_token = _csrf_token(page)
-    rejected_mainnet = client.post(
-        "/admin/deals/1/operations",
-        data={
-            "csrf_token": csrf_token,
-            "operation": "RELEASE",
-            "network": "ethereum-mainnet",
-            "pin": "12345678",
-        },
-    )
-    assert rejected_mainnet.status_code == 400
-    wrong_pin = client.post(
-        "/admin/deals/1/operations",
-        data={
-            "csrf_token": csrf_token,
-            "operation": "RELEASE",
-            "network": "ethereum-sepolia",
-            "pin": "87654321",
-        },
-    )
-    assert wrong_pin.status_code == 302
-    assert database.operations == []
-    response = client.post(
-        "/admin/deals/1/operations",
-        data={
-            "csrf_token": csrf_token,
-            "operation": "RELEASE",
-            "network": "ethereum-sepolia",
-            "pin": "12345678",
-        },
-        follow_redirects=True,
-    )
+    response = client.get("/admin")
     assert response.status_code == 200
-    assert b"AWAITING_MULTISIG" in response.data
-    assert len(database.operations) == 1
-    assert database.operations[0]["network"] == "ethereum-sepolia"
+    assert b"Mainnet settlement is not enabled" in response.data
+    assert b"Testnet HOLD" not in response.data
+    assert b"Record proposal" not in response.data
+    assert client.post(
+        "/admin/deals/1/operations",
+        data={"csrf_token": _csrf_token(response)},
+    ).status_code == 404

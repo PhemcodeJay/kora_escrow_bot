@@ -9,6 +9,8 @@ import secrets
 from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
 from typing import Any
+from urllib.parse import urlsplit
+import smtplib
 
 from flask import (
     Flask,
@@ -24,9 +26,10 @@ from flask import (
 from flask_wtf.csrf import CSRFProtect
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from services.email import send_verification_email
+
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _MAX_USDT = Decimal(1000000000000)
-_TESTNETS = {"tron-nile", "ethereum-sepolia", "bsc-testnet"}
 _csrf = CSRFProtect()
 
 
@@ -72,8 +75,44 @@ def create_web_app(
         user_id = session.get("user_id")
         if isinstance(user_id, int):
             g.user = db_call("get_web_user", user_id)
-            if g.user is None:
+            if g.user is None or g.user["email_verified_at"] is None:
                 session.clear()
+                g.user = None
+
+    def build_verification_url(token: str) -> str:
+        path = url_for("verify_email", token=token)
+        public_base = (
+            os.getenv("WEB_BASE_URL", "").strip()
+            or os.getenv("RENDER_EXTERNAL_URL", "").strip()
+        )
+        if not public_base:
+            if os.getenv("APP_ENV", "development").strip().lower() == "production":
+                raise RuntimeError("WEB_BASE_URL must be configured for production email.")
+            return url_for("verify_email", token=token, _external=True)
+        parsed = urlsplit(public_base)
+        if (
+            parsed.scheme != "https"
+            or not parsed.netloc
+            or parsed.path not in ("", "/")
+            or parsed.query
+            or parsed.fragment
+            or parsed.username
+            or parsed.password
+        ):
+            raise RuntimeError("WEB_BASE_URL must be an HTTPS origin without path or credentials.")
+        return public_base.rstrip("/") + path
+
+    def send_verification(user_id: int, email: str) -> bool:
+        token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        if not db_call("create_email_verification_token", user_id, token_hash):
+            return False
+        try:
+            send_verification_email(email, build_verification_url(token))
+        except (OSError, smtplib.SMTPException, RuntimeError):
+            app.logger.exception("Could not send account verification email for user %s", user_id)
+            return False
+        return True
 
     @app.after_request
     def set_security_headers(response: Any) -> Any:
@@ -142,13 +181,49 @@ def create_web_app(
                     "customer",
                 )
                 if user is None:
-                    flash("An account with that email already exists.", "warning")
+                    flash(
+                        "If this address has an unverified account, request another verification email.",
+                        "info",
+                    )
                 else:
-                    session.clear()
-                    session["user_id"] = user["id"]
-                    flash("Your account is ready. Deal records do not move funds.", "success")
-                    return redirect(url_for("index"))
+                    if send_verification(user["id"], email):
+                        flash("Check your email to verify your account before signing in.", "success")
+                    else:
+                        flash(
+                            "Your account was created, but the verification email could not be sent. "
+                            "Use the resend page after email delivery is configured.",
+                            "warning",
+                        )
+                    return redirect(url_for("login"))
         return render_template("register.html")
+
+    @app.route("/resend-verification", methods=["GET", "POST"])
+    def resend_verification() -> Any:
+        if request.method == "POST":
+            email = request.form.get("email", "").strip().lower()
+            if len(email) <= 254 and _EMAIL_RE.fullmatch(email):
+                user = db_call("get_web_user_by_email", email)
+                if user and user["email_verified_at"] is None:
+                    send_verification(user["id"], email)
+            flash(
+                "If the address belongs to an unverified account, a verification email will be sent.",
+                "info",
+            )
+            return redirect(url_for("login"))
+        return render_template("resend_verification.html")
+
+    @app.route("/verify-email/<token>", methods=["GET", "POST"])
+    def verify_email(token: str) -> Any:
+        if len(token) > 128:
+            abort(404)
+        if request.method == "POST":
+            token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+            if db_call("verify_email_token", token_hash):
+                flash("Email verified. You can now sign in.", "success")
+                return redirect(url_for("login"))
+            flash("This verification link is invalid, expired, or already used.", "danger")
+            return redirect(url_for("resend_verification"))
+        return render_template("verify_email.html", token=token)
 
     @app.route("/login", methods=["GET", "POST"])
     def login() -> Any:
@@ -158,6 +233,8 @@ def create_web_app(
             password = request.form.get("password", "")
             if user is None or not check_password_hash(user["password_hash"], password):
                 flash("Email or password is incorrect.", "danger")
+            elif user["email_verified_at"] is None:
+                flash("Verify your email before signing in. You can request another email below.", "warning")
             else:
                 session.clear()
                 session["user_id"] = user["id"]
@@ -351,44 +428,7 @@ def create_web_app(
         if g.user["role"] != "admin":
             abort(404)
         disputes = db_call("list_open_web_disputes")
-        deals = db_call("list_web_deals", g.user["id"], True)
-        operations = db_call("list_chain_operation_proposals")
-        return render_template(
-            "admin.html", disputes=disputes, deals=deals, operations=operations
-        )
-
-    @app.post("/admin/deals/<int:deal_id>/operations")
-    def propose_chain_operation(deal_id: int) -> Any:
-        login_required()
-        if g.user["role"] != "admin":
-            abort(404)
-        operation = request.form.get("operation", "").strip().upper()
-        network = request.form.get("network", "").strip()
-        pin = request.form.get("pin", "").strip()
-        if operation not in {"HOLD", "RELEASE"} or network not in _TESTNETS:
-            abort(400)
-        if not re.fullmatch(r"\d{8,12}", pin):
-            flash("Enter the configured 8-12 digit admin PIN.", "danger")
-            return redirect(url_for("admin"))
-        if not db_call("verify_admin_pin", g.user["id"], pin):
-            flash("PIN invalid or temporarily locked. No operation was proposed.", "danger")
-            return redirect(url_for("admin"))
-        proposal_id = db_call(
-            "create_chain_operation_proposal",
-            deal_id,
-            g.user["id"],
-            network,
-            operation,
-        )
-        if proposal_id is None:
-            abort(403)
-        flash(
-            f"Testnet {operation} proposal #{proposal_id} recorded. "
-            "It is not a transaction: an independent multisig signature, deployed contract, "
-            "and on-chain confirmation are still required.",
-            "warning",
-        )
-        return redirect(url_for("admin"))
+        return render_template("admin.html", disputes=disputes)
 
     @app.post("/admin/deals/<int:deal_id>/resolve")
     def resolve_dispute(deal_id: int) -> Any:

@@ -50,7 +50,7 @@ class FakeConnection:
             "admin_pin_verified",
             "admin_pin_locked_attempt",
         ):
-            if action in query:
+            if f"VALUES ($1, '{action}'" in query:
                 self.audit_actions.append(action)
 
 
