@@ -6,7 +6,7 @@ Kora is a PostgreSQL-backed deal coordination app with a Flask customer dashboar
 
 This release is **not a production or funded escrow service**. The web dashboard and Telegram bot do not accept deposits, verify blockchain transactions, broadcast chain operations, or report a proposal as settled. Milestone completion and dispute resolution update workflow records only. Do not send mainnet USDT based on a Kora status or message.
 
-Mainnet is the only intended launch network; the application does not use public testnets. Email verification is required for web accounts and is delivered over configured SMTP. Mainnet transaction monitoring and double-entry ledger posting are not yet integrated. `solidity/USDT_escrow.sol` remains an incomplete, unaudited legacy draft; do not deploy or fund it. Blockchain operations are hard-disabled in application configuration.
+Mainnet is the only intended launch network; the application does not use public testnets. Email verification is required for web accounts and is delivered over configured SMTP. A balanced, append-only ledger journal API is present, but no chain monitor or verified-event-to-ledger integration exists. `solidity/USDT_escrow.sol` remains an incomplete, unaudited legacy draft; do not deploy or fund it. Blockchain operations are hard-disabled in application configuration.
 
 ## Features in this release
 
@@ -22,6 +22,8 @@ Mainnet is the only intended launch network; the application does not use public
 Milestone acknowledgement and admin dispute resolution do **not** release or refund funds. Invitation links are bearer secrets: share them privately and treat them like passwords. The optional buyer contact email on a deal is only a note and is not separately verified.
 
 Admin PIN storage and lockout are provisioned, but PIN verification does not create or authorize a chain operation. There is no signing or broadcasting flow.
+
+The ledger API stores integer atomic units, enforces balanced entries and asset/network consistency, and rejects journal mutation. It is not yet wired to observed chain activity, and there is no reconciliation workflow or live PostgreSQL integration test.
 
 `solidity/KoraEscrow.sol` is a local-test-only contract implementation. It holds a single configured ERC-20-compatible token, requires the immutable arbitrator multisig for HOLD/RELEASE, and pays only the beneficiary fixed at deposit. It is **not audited** and is not approved for mainnet. Local EVM tests do not constitute a public-chain deployment or audit.
 
@@ -73,7 +75,7 @@ npm install
 npm test
 ```
 
-Do not configure chain addresses or enable blockchain operations. Production mainnet settlement requires audited production contracts, chain-specific signer and confirmation-monitor integrations, a double-entry accounting workflow, operational procedures, and end-to-end testing before any funds are accepted.
+Do not configure chain addresses or enable blockchain operations. Production mainnet settlement requires audited production contracts, chain-specific signer and confirmation-monitor integrations, verified-event ledger posting and reconciliation, operational procedures, and end-to-end testing before any funds are accepted.
 
 ## Project layout
 

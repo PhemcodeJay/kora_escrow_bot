@@ -1,20 +1,18 @@
-"""Blockchain simulator for Kora Escrow - production-ready disabled mode.
+"""Local-only blockchain simulator for tests.
 
-This module provides a simulator for automated testing of blockchain-related
-operations without connecting to mainnet or testnet. All operations are
-in-memory and deterministic, meant only for testing transaction logic,
-state reconciliation, and idempotency.
+This module provides in-memory operations only. Its results are simulations,
+not evidence of mainnet transactions, confirmations, or settlement.
 
-DO NOT use this for real asset transfers. This is a testing-only stub.
+Do not use this module in production.
 """
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Any, Dict, Optional, Tuple
+from typing import Dict, Optional
 
 
-BLOCKCHAIN_ENABLED = True
-BLOCKCHAIN_MODE = "mainnet"
+BLOCKCHAIN_ENABLED = False
+BLOCKCHAIN_MODE = "disabled"
 
 
 class BlockchainAdapterInterface:
@@ -46,8 +44,8 @@ class SimulatorAdapter(BlockchainAdapterInterface):
     """In-memory blockchain simulator for automated testing."""
 
     def __init__(self):
-        self._network = "nile"
-        self._usdt_contract = "TUSD_CONTRACT_SIMULATOR"
+        self._network = "simulation"
+        self._usdt_contract = "LOCAL_SIMULATION_ONLY"
         self._addresses: Dict[str, Decimal] = {}
         self._transactions: Dict[str, dict] = {}
         self._events: Dict[str, list] = {}
@@ -105,7 +103,7 @@ class SimulatorAdapter(BlockchainAdapterInterface):
             "to": to_addr,
             "amount": str(amount),
             "block_height": self._height,
-            "status": "confirmed",
+            "status": "simulated",
             "timestamp": time.time(),
         }
 
@@ -115,7 +113,7 @@ class SimulatorAdapter(BlockchainAdapterInterface):
             "tx_hash": tx_hash,
             "from": from_addr,
             "amount": str(amount),
-            "status": "confirmed",
+            "status": "simulated",
         })
 
         if self._height > 0 and self._height % 10 == 0:
@@ -143,13 +141,13 @@ def reset_simulator() -> None:
     _simulator = None
 
 
-def simulate_deposit(deal_seller: str, deal_buyer: str, amount: Decimal) -> str:
+def simulate_deposit(deal_seller: str, deal_buyer: str, amount: Decimal) -> Optional[str]:
     simulator = get_simulator()
     tx1 = simulator.send_transaction(deal_seller, deal_buyer, amount)
     return tx1
 
 
-def simulate_refund(deal_buyer: str, amount: Decimal) -> str:
+def simulate_refund(deal_buyer: str, amount: Decimal) -> Optional[str]:
     simulator = get_simulator()
     tx = simulator.send_transaction(deal_buyer, deal_buyer, amount)
     return tx

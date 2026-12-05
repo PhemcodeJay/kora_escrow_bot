@@ -61,7 +61,7 @@ def _resolve_network(network: str) -> str:
 
 
 def _get_tron(network: str) -> Tron:
-    # tronpy expects "mainnet"/"nile"/"shasta"; HTTPProvider handles the URL.
+    # The network has already been restricted to TRON mainnet.
     return Tron(HTTPProvider(network))
 
 

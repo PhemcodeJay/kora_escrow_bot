@@ -7,7 +7,7 @@ to link their wallet to the Telegram bot.
 
 from __future__ import annotations
 
-from typing import Optional, Dict, Any
+from typing import Dict, Optional
 
 
 # USDT TRC-20 Contract Address - imported from handlers.transfer for consistency
@@ -17,14 +17,14 @@ USDT_CONTRACT_ADDRESS = USDT_CONTRACT["mainnet"]
 
 # Network configuration
 NETWORK_MAINNET = "mainnet"
-NETWORK_NILE = "nile"
-NETWORK_SHASTA = "shasta"
 
 
 class TronLinkWallet:
     """Manages TronLink wallet connection via QR code."""
 
     def __init__(self, network: str = "mainnet"):
+        if network != NETWORK_MAINNET:
+            raise ValueError("Only TRON mainnet is supported.")
         self.network = network
         self.connected_wallets: Dict[str, str] = {}  # tg_id -> tron_address
 

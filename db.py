@@ -226,6 +226,7 @@ CREATE TABLE IF NOT EXISTS ledger_transactions (
     description TEXT NOT NULL,
     chain_tx_hash TEXT,
     event_index INTEGER CHECK (event_index IS NULL OR event_index >= 0),
+    CHECK ((chain_tx_hash IS NULL) = (event_index IS NULL)),
     reference_type TEXT,
     reference_id BIGINT,
     metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -703,15 +704,20 @@ class Database:
             raise ValueError("Idempotency key must contain 1-256 characters.")
         if not description.strip() or len(description) > 500:
             raise ValueError("Ledger description must contain 1-500 characters.")
+        if not isinstance(metadata, (dict, type(None))):
+            raise ValueError("Ledger metadata must be a JSON object.")
+        metadata = metadata or {}
         if chain_tx_hash is not None:
             if not _CHAIN_HASH_RE.fullmatch(chain_tx_hash):
                 raise ValueError("Chain transaction hash must be 32-byte hexadecimal.")
             chain_tx_hash = chain_tx_hash.lower()
-        elif event_index is not None:
-            raise ValueError("An event index requires a chain transaction hash.")
-        if event_index is not None and event_index < 0:
-            raise ValueError("Event index cannot be negative.")
-        metadata = metadata or {}
+        if (chain_tx_hash is None) != (event_index is None):
+            raise ValueError("Chain transaction hash and event index must be provided together.")
+        if event_index is not None:
+            if isinstance(event_index, bool) or not isinstance(event_index, int):
+                raise ValueError("Event index must be a non-negative integer.")
+            if event_index < 0:
+                raise ValueError("Event index cannot be negative.")
         canonical_payload = {
             "network": network,
             "asset_code": asset_code,
@@ -725,9 +731,16 @@ class Database:
                 (line.account_code, line.side, line.amount_atomic) for line in lines
             ),
         }
-        payload_hash = hashlib.sha256(
-            json.dumps(canonical_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        ).hexdigest()
+        try:
+            canonical_json = json.dumps(
+                canonical_payload,
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Ledger metadata must contain finite JSON values.") from exc
+        payload_hash = hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
 
         async with self.pool.acquire() as conn:
             async with conn.transaction():
