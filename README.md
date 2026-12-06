@@ -6,7 +6,7 @@ Kora is a PostgreSQL-backed deal coordination app with a Flask customer dashboar
 
 This release is **not a production or funded escrow service**. The web dashboard and Telegram bot do not accept deposits, verify blockchain transactions, broadcast chain operations, or report a proposal as settled. Milestone completion and dispute resolution update workflow records only. Do not send mainnet USDT based on a Kora status or message.
 
-Mainnet is the only intended launch network; the application does not use public testnets. Email verification is required for web accounts and is delivered over configured SMTP. A balanced, append-only ledger journal API is present, but no chain monitor or verified-event-to-ledger integration exists. `solidity/USDT_escrow.sol` remains an incomplete, unaudited legacy draft; do not deploy or fund it. Blockchain operations are hard-disabled in application configuration.
+Mainnet is the only intended production network; the application itself does not connect to public testnets. The manual testnet walkthrough below is for isolated contract practice only, not app integration. Email verification is required for web accounts and is delivered over configured SMTP. A balanced, append-only ledger journal API is present, but no chain monitor or verified-event-to-ledger integration exists. `solidity/USDT_escrow.sol` remains an incomplete, unaudited legacy draft; do not deploy or fund it. Blockchain operations are hard-disabled in application configuration.
 
 ## Features in this release
 
@@ -75,6 +75,11 @@ Compile and exercise the escrow state machine against a local in-memory EVM:
 npm install
 npm test
 ```
+
+For wallet-based contract deployment practice on Sepolia, BNB Chain Testnet,
+and TRON Nile, follow [the testnet deployment walkthrough](./solidity/TESTNET_DEPLOYMENT.md).
+It uses a freely mintable mock token only; it does not deploy to mainnet or
+enable settlement in the app.
 
 Do not configure chain addresses or enable blockchain operations. Production mainnet settlement requires audited production contracts, chain-specific signer and confirmation-monitor integrations, verified-event ledger posting and reconciliation, operational procedures, and end-to-end testing before any funds are accepted.
 
