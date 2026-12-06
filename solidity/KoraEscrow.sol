@@ -12,7 +12,8 @@ contract KoraEscrow {
         NONE,
         FUNDED,
         HELD,
-        RELEASED
+        RELEASED,
+        REFUNDED
     }
 
     struct Escrow {
@@ -38,6 +39,11 @@ contract KoraEscrow {
     event EscrowReleased(
         bytes32 indexed dealId,
         address indexed beneficiary,
+        uint256 amount
+    );
+    event EscrowRefunded(
+        bytes32 indexed dealId,
+        address indexed buyer,
         uint256 amount
     );
 
@@ -108,6 +114,14 @@ contract KoraEscrow {
         escrow.status = Status.RELEASED;
         _safeTransfer(escrow.beneficiary, escrow.amount);
         emit EscrowReleased(dealId, escrow.beneficiary, escrow.amount);
+    }
+
+    function refund(bytes32 dealId) external onlyMultisig nonReentrant {
+        Escrow storage escrow = escrows[dealId];
+        if (escrow.status != Status.HELD) revert InvalidState();
+        escrow.status = Status.REFUNDED;
+        _safeTransfer(escrow.buyer, escrow.amount);
+        emit EscrowRefunded(dealId, escrow.buyer, escrow.amount);
     }
 
     function getEscrow(bytes32 dealId) external view returns (Escrow memory) {

@@ -11,6 +11,7 @@ Mainnet is the only intended launch network; the application does not use public
 ## Features in this release
 
 - Flask customer dashboard with password-based accounts.
+- User-initiated MetaMask and TronLink connection controls. The app reads only the selected public address; wallet signing and transaction submission are not yet enabled.
 - PostgreSQL deal records, USDT-denominated terms, and milestones (up to 20).
 - One-time, high-entropy invitation links for counterparties.
 - Sequential seller submissions and buyer milestone acknowledgements.
@@ -25,7 +26,7 @@ Admin PIN storage and lockout are provisioned, but PIN verification does not cre
 
 The ledger API stores integer atomic units, enforces balanced entries and asset/network consistency, and rejects journal mutation. It is not yet wired to observed chain activity, and there is no reconciliation workflow or live PostgreSQL integration test.
 
-`solidity/KoraEscrow.sol` is a local-test-only contract implementation. It holds a single configured ERC-20-compatible token, requires the immutable arbitrator multisig for HOLD/RELEASE, and pays only the beneficiary fixed at deposit. It is **not audited** and is not approved for mainnet. Local EVM tests do not constitute a public-chain deployment or audit.
+`solidity/KoraEscrow.sol` is a local-test-only contract implementation. It holds a single configured ERC-20-compatible token, requires the immutable arbitrator address to HOLD before RELEASE or REFUND, pays only the beneficiary fixed at deposit, and refunds only to the original buyer. It is **not audited** and is not approved for mainnet. Local EVM tests do not constitute a public-chain deployment or audit.
 
 ## Local setup
 

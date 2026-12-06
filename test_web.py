@@ -251,6 +251,17 @@ def test_registration_requires_csrf_and_creates_customer(web_client):
     assert b"Deal dashboard" in signed_in.data
 
 
+def test_authenticated_dashboard_offers_wallet_connections_without_claiming_settlement(web_client):
+    client, database = web_client
+    response = _register_and_verify(
+        client, database, "wallet-user@example.com", "wallet-user-long-password"
+    )
+    assert b"Connect MetaMask" in response.data
+    assert b"Connect TronLink" in response.data
+    assert b"wallet connections are display-only" in response.data.lower()
+    assert b"does not currently verify, release, or transfer funds" in response.data
+
+
 def test_login_rejects_external_redirect(web_client):
     client, database = web_client
     user_id = asyncio.run(

@@ -55,7 +55,7 @@ function compileContracts() {
   return output.contracts;
 }
 
-test("escrow requires multisig HOLD then RELEASEs only to the fixed beneficiary", async () => {
+test("escrow requires multisig HOLD before RELEASE or REFUND", async () => {
   const [
     { Common, Hardfork, Mainnet },
     { createLegacyTx },
@@ -84,6 +84,7 @@ test("escrow requires multisig HOLD then RELEASEs only to the fixed beneficiary"
   const [buyerKey, multisigKey] = keys;
   const amount = 5_000_000n;
   const dealId = keccak256(toUtf8Bytes("kora-test-deal"));
+  const refundDealId = keccak256(toUtf8Bytes("kora-refund-test-deal"));
   const tokenArtifact = contracts["MockUSDT.sol"].MockUSDT;
   const escrowArtifact = contracts["KoraEscrow.sol"].KoraEscrow;
   const tokenInterface = new Interface(tokenArtifact.abi);
@@ -231,5 +232,67 @@ test("escrow requires multisig HOLD then RELEASEs only to the fixed beneficiary"
   await expectRevert(
     multisig,
     escrowInterface.encodeFunctionData("release", [dealId]),
+  );
+
+  await send(
+    buyer,
+    buyerKey,
+    tokenAddress,
+    tokenInterface.encodeFunctionData("mint", [addressHex(buyer), amount]),
+  );
+  await send(
+    buyer,
+    buyerKey,
+    tokenAddress,
+    tokenInterface.encodeFunctionData("approve", [
+      addressHex(escrowAddress),
+      amount,
+    ]),
+  );
+  await send(
+    buyer,
+    buyerKey,
+    escrowAddress,
+    escrowInterface.encodeFunctionData("createEscrow", [
+      refundDealId,
+      addressHex(beneficiary),
+      amount,
+    ]),
+  );
+  await expectRevert(
+    multisig,
+    escrowInterface.encodeFunctionData("refund", [refundDealId]),
+  );
+  await send(
+    multisig,
+    multisigKey,
+    escrowAddress,
+    escrowInterface.encodeFunctionData("hold", [refundDealId]),
+  );
+  await send(
+    multisig,
+    multisigKey,
+    escrowAddress,
+    escrowInterface.encodeFunctionData("refund", [refundDealId]),
+  );
+
+  assert.equal(await balanceOf(buyer), amount);
+  assert.equal(await balanceOf(escrowAddress), 0n);
+  const refunded = await call(
+    buyer,
+    escrowAddress,
+    escrowInterface.encodeFunctionData("getEscrow", [refundDealId]),
+  );
+  assert.equal(refunded.execResult.exceptionError, undefined);
+  assert.equal(
+    escrowInterface.decodeFunctionResult(
+      "getEscrow",
+      bytesToHex(refunded.execResult.returnValue),
+    )[0].status,
+    4n,
+  );
+  await expectRevert(
+    multisig,
+    escrowInterface.encodeFunctionData("refund", [refundDealId]),
   );
 });
